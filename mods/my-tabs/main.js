@@ -57,10 +57,25 @@ function railToHidden(sidebar) {
   run("layout.hide", { id: "sidebar" });
 }
 
+// The label a tab shows: the pane's OSC title — what the agent itself set,
+// usually its prompt or task — tidied for a 170px pill. A leading "agent: "
+// prefix is dropped when enough of the tail survives; the program name is the
+// fallback, never the automatic tab number.
+function titleLabel(text) {
+  const s = `${text ?? ""}`.trim();
+  if (!s) return "";
+  const i = s.indexOf(":");
+  const tail = i > 0 ? s.slice(i + 1).trim() : "";
+  const full = tail.length >= 12 ? tail : s;
+  return full.length > 40 ? `${full.slice(0, 39)}…` : full;
+}
+
 export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null;
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
+    // Agents rewrite their OSC titles as the work moves; repaint cheaply.
+    cx.timer.every(2000, cx => cx.notify());
     // "close-tab[:id]" / "close-pane[:id]" from cmd-w, cmd-shift-w (layout:orca-* keys) and my-menu's tab Close.
     // Only the keys send no id, so only they ask first; menu and button clicks close at once.
     cx.spawn(async (cx) => {
@@ -109,7 +124,11 @@ export default class Tabs extends View {
       .on_mouse_down("left", stop).on_click(action).child(label);
     const item = (c, i) => {
       const program = panes().find(p => p.tab === c.id && p.program?.agent)?.program ?? panes().find(p => p.tab === c.id)?.program;
-      const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
+      const panesIn = panes().filter(pane => pane.tab === c.id);
+      const pane = panesIn.find(pane => pane.focused && pane.title) ?? panesIn.find(pane => pane.title) ?? panesIn[0];
+      const title = `${pane?.title ?? ""}`.trim();
+      const auto = /^(?:\d+|tb\d+)$/.test(c.name); // Herdr names auto tabs "1", "2"…
+      const name = auto ? (titleLabel(title) || program?.name || "Terminal") : c.name;
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
@@ -121,6 +140,7 @@ export default class Tabs extends View {
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "my-menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
+        .when(Boolean(title) && title !== name, el => el.tooltip(title))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))

@@ -20,7 +20,7 @@ function folder(cwd) {
 }
 
 export default class Pane extends View {
-  init() { this.hovered = false; }
+  init(_props, cx) { this.hovered = false; cx.timer.every(2000, cx => cx.notify()); }
 
   me() {
     return panes().find((p) => p.pane === props()?.pane);
@@ -44,7 +44,14 @@ export default class Pane extends View {
     const t = theme();
     const p = this.me();
     if (!p) return div();
-    const name = ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
+    const rawTitle = `${p.title ?? ""}`.trim();
+    const shortTitle = (() => {
+      const i = rawTitle.indexOf(":");
+      const tail = i > 0 ? rawTitle.slice(i + 1).trim() : "";
+      const full = tail.length >= 12 ? tail : rawTitle;
+      return full.length > 40 ? `${full.slice(0, 39)}…` : full;
+    })();
+    const name = shortTitle || ((p.program?.agent || p.program?.shell) && p.program.name) || "shell";
     const pic = icon(p.program, 14, t.dim);
     const st = p.status;
     const pane = p.pane;
@@ -61,6 +68,7 @@ export default class Pane extends View {
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(pic), (el) => el.child(pic))
+      .when(Boolean(rawTitle) && rawTitle !== name, (el) => el.tooltip(rawTitle))
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
       .child(div().flex_1().truncate().text_color(t.dim).child(folder(p.cwd)))
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
