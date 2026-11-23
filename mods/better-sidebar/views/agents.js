@@ -43,7 +43,10 @@ export function lead(tab, all = panes()) {
   return mine.find((p) => p.program?.agent) ?? mine.find((p) => p.focused) ?? mine[0];
 }
 
-export function title(tab, l) {
+// The live title the agent put on its terminal, when it says more than the
+// program's name. A tab someone named keeps that name; an automatic one (its
+// position, or the name the New tab menu gives the program) follows the title.
+export function liveTitle(tab, l) {
   const prog = l?.program?.name;
   const live = clean(l?.title);
   const telling =
@@ -52,7 +55,11 @@ export function title(tab, l) {
     !/^[~/]|^[A-Za-z]:\\/.test(live) &&
     !live.includes("@") &&
     live.toLowerCase() !== l?.program?.key;
-  return tab.name === prog && telling ? live : tab.name;
+  return telling && (!tab.named || tab.name === prog) ? live : null;
+}
+
+export function title(tab, l) {
+  return liveTitle(tab, l) ?? tab.name;
 }
 export const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
@@ -126,6 +133,15 @@ export function agentLabel() {
   return (a) => {
     const tab = tabs.find((candidate) => candidate.id === a.tab);
     return tab ? title(tab, lead(tab)) : a.title || a.program?.name || "";
+  };
+}
+
+// The live title per agent, for rows that would otherwise read the space.
+export function agentTitle() {
+  const tabs = spaces().flatMap((s) => s.tabs);
+  return (a) => {
+    const tab = tabs.find((candidate) => candidate.id === a.tab);
+    return tab ? liveTitle(tab, lead(tab)) : null;
   };
 }
 
@@ -216,7 +232,8 @@ export class Agents {
     // Each agent's last state and when it changed (ms), kept across restarts.
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
     this.pins = JSON.parse(localStorage.getItem("pins") ?? "[]");
-    cx.timer.every(30000, (cx) => cx.notify());
+    // Titles change as agents work; keep the labels current.
+    cx.timer.every(2000, (cx) => cx.notify());
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
@@ -443,6 +460,7 @@ export class Agents {
       shown: focused()?.agent,
       list,
       label,
+      titleOf: agentTitle(),
       details: agentDetails(list, label),
       groups: this.makeGroups(pinned, rest, groupOf, byPriority, urgency),
     };
@@ -647,12 +665,16 @@ export class Agents {
   // Under a space header the space goes without saying; an automatic tab number
   // says nothing. Without one above (priority, pinned) the row names its space.
   agentName(a, view, t) {
+    const live = view.titleOf(a);
     const more = view.details.get(a.address);
     const label = view.label(a);
     const namesSpace = view.sort.id !== "grouped" || this.pins.includes(a.address);
+    // A live title leads, with the space beside it; a tab someone named stays
+    // the detail next to the space, as before.
     const name = namesSpace
-      ? a.space_name || label
-      : (more ?? (/^\d+$/.test(label) ? a.program?.name || label : label));
+      ? (live ?? a.space_name ?? label)
+      : (live ?? more ?? (/^\d+$/.test(label) ? a.program?.name || label : label));
+    const detail = namesSpace && live ? a.space_name : more;
     const idle = a.status === "idle" && !a.focused;
     return h_flex()
       .flex_1()
@@ -662,13 +684,13 @@ export class Agents {
       .child(
         div()
           .min_w(0)
-          .max_w(namesSpace && more ? 120 : 200)
+          .max_w(namesSpace && detail ? 120 : 200)
           .truncate()
           .text_color(idle ? t.muted : t.foreground)
           .child(name),
       )
-      .when(namesSpace && Boolean(more), (el) =>
-        el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`)),
+      .when(namesSpace && Boolean(detail), (el) =>
+        el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${detail}`)),
       );
   }
 

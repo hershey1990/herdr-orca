@@ -22,6 +22,7 @@ import {
   exec,
   focused,
   pickFolder,
+  agents,
 } from "herdr";
 import { PRStatusObserver, prPlaceKey, prAppearance } from "../git/pr-status.js";
 import { pickFolderDialog } from "../pick-folder.js";
@@ -186,6 +187,12 @@ export class Spaces {
     const due = this.due(now, sp, ps);
     if (due.size) this.refreshGit(due, cx);
     this.askIcons(now, cx);
+    // Agents rewrite their titles as the work moves; their inline rows follow.
+    const titles = agents().map((a) => `${a.address}\u0000${a.title}`).join("\u0001");
+    if (titles !== this.agentTitles) {
+      this.agentTitles = titles;
+      cx.notify();
+    }
     if (sp.some((s) => !this.shown.has(s.id))) cx.notify();
   }
 
