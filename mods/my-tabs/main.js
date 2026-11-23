@@ -61,8 +61,12 @@ function railToHidden(sidebar) {
 // usually its prompt or task — tidied for a 170px pill. A leading "agent: "
 // prefix is dropped when enough of the tail survives; the program name is the
 // fallback, never the automatic tab number.
+// OMP prefixes its terminal title with its mark and status glyphs ("π ⠙ 󰕮 Task: …").
+// The tab already shows the agent's icon and status, so the decorations go.
+const DECOR = /^[πΠ]\s*[^\p{L}\p{N}]*/u;
+
 function titleLabel(text) {
-  const s = `${text ?? ""}`.trim();
+  const s = `${text ?? ""}`.replace(DECOR, "").trim();
   if (!s) return "";
   const i = s.indexOf(":");
   const tail = i > 0 ? s.slice(i + 1).trim() : "";

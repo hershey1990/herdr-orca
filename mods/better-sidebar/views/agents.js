@@ -36,7 +36,21 @@ function toggleSidebar() {
   });
 }
 
-const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
+// OMP prefixes its terminal title with its mark and status glyphs ("π ⠙ 󰕮 Task: …");
+// a row has its own icon and status, so they go, and so do other leading symbols.
+const clean = (s) =>
+  (s ?? "")
+    .replace(/^[πΠ]\s*[^\p{L}\p{N}]*/u, "")
+    .replace(/^[^\p{L}\p{N}]+/u, "")
+    .trim();
+
+// A short "PENP: " / "ORCA: " prefix says less than the task after it; tabs read
+// the same way, so the tail is what a row shows when there is enough of it.
+const tidy = (s) => {
+  const i = s.indexOf(":");
+  const tail = i > 0 ? s.slice(i + 1).trim() : "";
+  return tail.length >= 12 ? tail : s;
+};
 
 export function lead(tab, all = panes()) {
   const mine = all.filter((p) => p.tab === tab.id && p.terminal);
@@ -55,7 +69,7 @@ export function liveTitle(tab, l) {
     !/^[~/]|^[A-Za-z]:\\/.test(live) &&
     !live.includes("@") &&
     live.toLowerCase() !== l?.program?.key;
-  return telling && (!tab.named || tab.name === prog) ? live : null;
+  return telling && (!tab.named || tab.name === prog) ? tidy(live) : null;
 }
 
 export function title(tab, l) {

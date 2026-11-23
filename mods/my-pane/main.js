@@ -45,10 +45,12 @@ export default class Pane extends View {
     const p = this.me();
     if (!p) return div();
     const rawTitle = `${p.title ?? ""}`.trim();
+    // OMP's "π ⠙ 󰕮 " mark and status glyphs: the header has its own icon and status.
     const shortTitle = (() => {
-      const i = rawTitle.indexOf(":");
-      const tail = i > 0 ? rawTitle.slice(i + 1).trim() : "";
-      const full = tail.length >= 12 ? tail : rawTitle;
+      const s = rawTitle.replace(/^[πΠ]\s*[^\p{L}\p{N}]*/u, "").trim();
+      const i = s.indexOf(":");
+      const tail = i > 0 ? s.slice(i + 1).trim() : "";
+      const full = tail.length >= 12 ? tail : s;
       return full.length > 40 ? `${full.slice(0, 39)}…` : full;
     })();
     const name = shortTitle || ((p.program?.agent || p.program?.shell) && p.program.name) || "shell";
