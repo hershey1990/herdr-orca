@@ -97,17 +97,43 @@ export const gitMethods = {
     if (!cwd) return;
 
     this.loading = true;
-    cx.notify();
+    const before = this.stateSig();
     cx.spawn(async (cx) => {
       try {
         await this.readRepository(cwd, on, context, cx);
       } catch (error) {
-        if (this.isCurrent(context)) this.error = error.message;
+        // A transient read failure (an agent holds .git files on Windows) must
+        // not wipe a panel that already shows the repository: keep the list
+        // and say it under the box. The full banner stays for "no repository".
+        if (this.isCurrent(context)) {
+          if (this.root) this.readError = `Changes read failed: ${error.message}`.slice(0, 300);
+          else this.error = error.message;
+        }
       } finally {
+        const changed = this.stateSig() !== before;
         this.loading = false;
-        cx.notify();
+        // The watcher re-reads in bursts while an agent works; a refresh that
+        // changed nothing visible must not cost a frame.
+        if (changed) cx.notify();
       }
     });
+  },
+
+  // Everything a render shows. Two reads with the same signature look
+  // identical, so the second one skips its repaint.
+  stateSig() {
+    return JSON.stringify([
+      this.error,
+      this.readError,
+      this.root,
+      this.total,
+      this.stagedCount,
+      this.conflicts,
+      this.branch ?? null,
+      this.behind,
+      this.committed?.total ?? null,
+      this.files.map((f) => `${f.path}:${f.status}:${f.staged ? 1 : 0}`).join("\n"),
+    ]);
   },
 
   // Forget everything about the last repository, including diffs still loading.
@@ -125,6 +151,7 @@ export const gitMethods = {
     this.diffToken++;
     this.selection = null;
     this.error = null;
+    this.readError = null;
     this.note = null;
     this.watched = null;
     this.shownRows = {};
@@ -144,6 +171,11 @@ export const gitMethods = {
     const top = await this.git(["rev-parse", "--show-toplevel"], cwd, on);
     if (!this.isCurrent(context)) return;
     if (top.code !== 0) {
+      // Only "not a repository" is a real answer; any other failure while a
+      // repository is on screen is transient (a lock, a file held on Windows)
+      // and goes through catch, which keeps the list.
+      const notRepo = /not a git repository/i.test(top.stderr || "");
+      if (this.root && !notRepo) throw Error((top.stderr || "Cannot read repository").trim());
       this.root = null;
       this.files = [];
       this.error = "Not a Git repository";
@@ -176,6 +208,7 @@ export const gitMethods = {
     this.conflictPaths = files.filter((f) => f.conflict).map((f) => f.path);
     this.conflicts = this.conflictPaths.length > 0;
     this.error = null;
+    this.readError = null;
   },
 
   async readSidebarState(git, context, cx) {
@@ -192,11 +225,20 @@ export const gitMethods = {
   watch(root, cx) {
     if (this.on || this.watched === root) return;
     this.watched = root;
+    let last = 0;
     cx.spawn(async (cx) => {
       try {
         while (this.watched === root) {
           await watchFolder(root);
-          if (this.watched === root) this.refresh(cx);
+          if (this.watched !== root) break;
+          // A test run writes hundreds of files in a burst: one git status
+          // per burst instead of one per event batch. The read runs after the
+          // quiet, so it sees everything; the 10s poll catches the rest.
+          const wait = last + 800 - Date.now();
+          if (wait > 0) await new Promise((done) => cx.timer.after(wait, done));
+          if (this.watched !== root) break;
+          last = Date.now();
+          this.refresh(cx);
         }
       } catch {
         if (this.watched === root) this.watched = null;

@@ -311,6 +311,15 @@ export const sidebarMethods = {
       .gap(8)
       .border_t(1)
       .border_color(t.border)
+      .when(Boolean(this.readError), (el) =>
+        el.child(
+          div()
+            .text_size(TEXT.caption)
+            .text_color(t.ansi1)
+            .whitespace_normal()
+            .child(this.readError ?? ""),
+        ),
+      )
       .when(Boolean(this.note), (el) =>
         el.child(
           div()
