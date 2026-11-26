@@ -105,6 +105,17 @@ class BetterChanges extends View {
     this.amendLoading = false;
     this.amendHead = null;
     this.typing = false;
+    // The model picker: ai.json plus OpenCode's own auth/model lists, loaded
+    // once per copy and refreshed when the picker opens.
+    this.aiCfg = null;
+    this.aiMenuOpen = false;
+    this.aiMenuFocus = cx.focus_handle();
+    this.aiConnected = new Set();
+    this.aiModels = {};
+    cx.spawn(async (cx) => {
+      this.aiCfg = await this.aiConfig();
+      await this.aiLoadProviders(cx);
+    });
     // Enter makes a new line here; only the button commits.
     this.input = TextareaState.new({ placeholder: "Commit message", rows: 4 });
     this.input.on("change", (_e, cx) => {
@@ -154,6 +165,11 @@ class BetterChanges extends View {
   command(command, cx) {
     if (command === "refresh") this.refreshAll(cx);
     if (command === "ai") this.aiGenerate(cx);
+    if (command === "ai-menu") {
+      this.aiMenuOpen = !this.aiMenuOpen;
+      if (this.aiMenuOpen) this.aiLoadProviders(cx);
+      cx.notify();
+    }
     if (command === "changes" || command === "commit") this.setTab(command, cx);
     if (command === "flat" || command === "tree") this.setView(command, cx);
     if (command === "inline" || command === "split") this.setDiffLayout(command, cx);

@@ -3,11 +3,13 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, shared, setShared } from "herdr";
 import { fileTree, timeAgo } from "../git/model.js";
+import { AI_PROVIDERS } from "../ai.js";
 import {
   TEXT,
   SPIN_MS,
   SIZE,
   codeFont,
+  Icon,
   FileIcon,
   Chevron,
   Panel,
@@ -326,6 +328,7 @@ export const sidebarMethods = {
           label: "Commit message",
         }),
       )
+      .child(this.renderAiModelPicker())
       .child(
         h_flex()
           .w_full()
@@ -391,6 +394,103 @@ export const sidebarMethods = {
           .hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => this.aiGenerate(cx)),
       );
+  },
+
+  // The model picker: one row under the message box showing provider · model,
+  // opening a menu of the supported providers and the models OpenCode knows
+  // for the chosen one. Unconnected providers offer Connect there.
+  renderAiModelPicker() {
+    const t = theme();
+    const cfg = this.aiCfg ?? {};
+    const provider = AI_PROVIDERS.find((p) => p.id === cfg.provider) ?? AI_PROVIDERS[0];
+    const connected = Boolean(this.aiConnected?.has(provider.id));
+    const full = `${cfg.model ?? ""}`.trim();
+    const model = full ? full.slice(provider.prefix.length) || full : "provider default";
+    const trigger = h_flex()
+      .id("ai-model-trigger")
+      .h(26)
+      .px(9)
+      .gap(7)
+      .flex_1()
+      .min_w(0)
+      .items_center()
+      .rounded(7)
+      .border_1()
+      .border_color(this.aiMenuOpen ? t.accent : t.border)
+      .bg(t.raised)
+      .text_size(TEXT.caption)
+      .text_color(connected ? t.foreground : t.dim)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .child(
+        div()
+          .flex_none()
+          .text_color(connected ? t.accent : t.ansi1)
+          .child(connected ? "✦" : "!"),
+      )
+      .child(div().flex_1().min_w(0).truncate().child(`${provider.label} · ${model}`))
+      .child(Icon("chevron-down", 11).text_color(t.dim));
+
+    const providers = AI_PROVIDERS.map((p) =>
+      MenuOption({
+        id: `ai-provider-${p.id}`,
+        icon: "external-link",
+        label: this.aiConnected?.has(p.id) ? p.label : `${p.label} · not connected`,
+        selected: p.id === provider.id,
+        onClick: (cx) => this.aiSelectProvider(p, cx),
+      }),
+    );
+    const models = this.aiModels?.[provider.id] ?? [];
+    const modelRows = models.length
+      ? models.map((m) =>
+          MenuOption({
+            id: `ai-model-${m}`,
+            icon: "flat",
+            label: m,
+            selected: `${provider.prefix}${m}` === full,
+            onClick: (cx) => this.aiSelectModel(`${provider.prefix}${m}`, cx),
+          }),
+        )
+      : [
+          div()
+            .px(8)
+            .py(6)
+            .text_size(TEXT.caption)
+            .text_color(t.dim)
+            .child(this.aiProvidersRead ? "No models found for this provider." : "Loading models…"),
+        ];
+    const children = [
+      MenuLabel("Provider"),
+      ...providers,
+      MenuDivider(),
+      MenuLabel(`Models · ${provider.label}`),
+      v_flex().id("ai-model-list").max_h(240).overflow_y_scrollbar().children(modelRows),
+    ];
+    if (!connected)
+      children.push(
+        MenuDivider(),
+        MenuOption({
+          id: "ai-connect",
+          icon: "external-link",
+          label: `Connect ${provider.label}…`,
+          selected: false,
+          onClick: (cx) => this.aiConnect(provider, cx),
+        }),
+      );
+    return Menu({
+      id: "ai-model",
+      open: this.aiMenuOpen,
+      focus: this.aiMenuFocus,
+      anchor: "bottom_left",
+      onOpenChange: (open, cx) => {
+        this.aiMenuOpen = open;
+        if (open) this.aiLoadProviders(cx);
+        cx.notify();
+      },
+      trigger,
+      width: 250,
+      children,
+    });
   },
 
   commitBoxHint() {

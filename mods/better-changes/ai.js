@@ -1,101 +1,32 @@
-// AI commit-message drafts for the commit box. Ported from the changes-ai mod
-// (a clone of Herdr's Changes panel): the providers and prompt are the same.
-// Two kinds of provider:
-//  - a coding-agent CLI already installed and logged in (no key here), or
-//  - a direct HTTP API (deepseek, opencode-go) with "api_key" in config.json.
-import { exec, readTextFile, appHome } from "herdr";
+// AI commit-message drafts for the commit box. The choices live in ai.json
+// beside mod.json: provider, model, language, style and limits are all edited
+// there, not baked into this file. One runner serves the three supported
+// providers — the installed OpenCode CLI, with its connected credentials.
+import { exec, readTextFile, writeTextFile, appHome, checking, run } from "herdr";
 
 // Reads write nothing under .git (no index refresh or lock, no fsmonitor cookie).
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 
-const AI_DEFAULTS = {
-  provider: "auto", // auto | opencode | claude | copilot | codex | gemini | deepseek | opencode-go
-  model: "", // optional; empty uses the provider's default
-  api_key: "", // direct providers only; config.json is gitignored
-  base_url: "", // optional override for direct providers
-  language: "English", // language of the generated message
-  style: "conventional", // conventional | plain
+const CONFIG = "ai.json";
+const AI_FALLBACK = {
+  provider: "opencode-go",
+  model: "", // empty: let OpenCode pick the provider's own default
+  language: "English",
+  style: "conventional",
   max_diff_chars: 16000, // a Windows argv is capped near 32767 characters
-  max_output_tokens: 1024, // direct providers: reply budget
+  max_output_tokens: 1024,
   timeout_ms: 180000,
 };
 
-// Ordered by how likely they are to work unattended on Windows.
-const AI_PROVIDERS = {
-  opencode: { args: (prompt, cfg) => ["run", ...(cfg.model ? ["--model", cfg.model] : []), prompt] },
-  claude: { args: (prompt) => ["-p", prompt] },
-  copilot: { args: (prompt, cfg) => ["-p", prompt, ...(cfg.model ? ["--model", cfg.model] : [])] },
-  codex: { args: (prompt, cfg) => ["exec", ...(cfg.model ? ["--model", cfg.model] : []), prompt] },
-  gemini: { args: (prompt, cfg) => ["-p", prompt, ...(cfg.model ? ["-m", cfg.model] : [])] },
-};
-const AI_ORDER = ["opencode", "claude", "copilot", "codex", "gemini"];
-
-// OpenAI-compatible chat-completions endpoints, called with fetch.
-const AI_HTTP = {
-  deepseek: {
-    base_url: "https://api.deepseek.com",
-    model: "deepseek-flash",
-    keys: "https://platform.deepseek.com/api_keys",
-  },
-  "opencode-go": {
-    base_url: "https://opencode.ai/inference/go/openai/v1",
-    model: "deepseek-v4.1-flash",
-    keys: "https://opencode.ai/console",
-  },
-};
-
-function httpProvider(name, cfg) {
-  const spec = AI_HTTP[name], base = (cfg.base_url || spec.base_url).replace(/\/+$/, "");
-  return {
-    kind: "http",
-    name,
-    model: cfg.model || spec.model,
-    url: base.endsWith("/chat/completions") ? base : `${base}/chat/completions`,
-    apiKey: String(cfg.api_key || "").trim(),
-    keys: spec.keys,
-  };
-}
-
-async function askHttp(provider, prompt, cfg, session) {
-  if (!provider.apiKey) {
-    throw new Error(`Set "api_key" in config.json for ${provider.name} (get one at ${provider.keys})`);
-  }
-  const headers = {
-    "content-type": "application/json",
-    authorization: `Bearer ${provider.apiKey}`,
-    "user-agent": "herdr-changes-ai/1.0",
-  };
-  if (provider.name === "opencode-go") headers["x-opencode-session"] = session;
-  const body = {
-    model: provider.model,
-    messages: [{ role: "user", content: prompt }],
-    max_tokens: Math.min(Math.max(Number(cfg.max_output_tokens) || AI_DEFAULTS.max_output_tokens, 128), 8000),
-    temperature: 0.3,
-    stream: false,
-  };
-  let response;
-  try {
-    response = await fetch(provider.url, { method: "POST", headers, body: JSON.stringify(body) });
-  } catch (e) {
-    throw new Error(`Cannot reach ${provider.name}: ${String(e).slice(0, 200)}`);
-  }
-  const text = await response.text();
-  let data = null;
-  try { data = JSON.parse(text); } catch { /* not JSON */ }
-  if (!response.ok) {
-    const why = data?.error?.message || data?.message || text;
-    const hint = response.status === 401 || response.status === 403 ? ` Check api_key (${provider.keys}).` : "";
-    throw new Error(`${provider.name} ${response.status}: ${String(why).slice(0, 300)}${hint}`);
-  }
-  const content = data?.choices?.[0]?.message?.content;
-  if (typeof content !== "string" || !content.trim()) {
-    throw new Error(`${provider.name} returned no message${data?.error?.message ? `: ${data.error.message}` : ""}`);
-  }
-  return content;
-}
+// The only model providers offered in the picker. `prefix` is how OpenCode
+// names their models; `target` is the id `opencode auth login` takes.
+export const AI_PROVIDERS = [
+  { id: "opencode-go", label: "OpenCode Go", target: "opencode-go", prefix: "opencode-go/" },
+  { id: "github-copilot", label: "GitHub Copilot", target: "github-copilot", prefix: "github-copilot/" },
+  { id: "cline-pass", label: "ClinePass", target: "cline-pass", prefix: "cline-pass/" },
+];
 
 const stripAnsi = (text) => text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
-
 const clip = (text, max) => (text.length > max ? text.slice(0, max) + "\n… (truncated)" : text);
 
 // Models like to wrap the answer in fences, quotes or a preamble.
@@ -140,29 +71,90 @@ function buildPrompt(cfg, { root, branch, log, status, diff, untracked }) {
 }
 
 export const aiMethods = {
-  // config.json sits beside this mod's mod.json, so both panel copies share it.
+  configPath() {
+    return `${appHome()}/mods/better-changes/${CONFIG}`;
+  },
+
+  // The one file to edit. A missing or broken file falls back to the defaults,
+  // so the panel still works while someone fixes their JSON.
   async aiConfig() {
     let raw = null;
-    try { raw = await readTextFile(`${appHome()}/mods/better-changes/config.json`); } catch { raw = null; }
+    try { raw = await readTextFile(this.configPath()); } catch { raw = null; }
     let custom = {};
     try { custom = raw ? JSON.parse(raw) : {}; } catch { custom = {}; }
-    return { ...AI_DEFAULTS, ...custom };
+    const cfg = { ...AI_FALLBACK, ...custom };
+    if (!AI_PROVIDERS.some((p) => p.id === cfg.provider)) cfg.provider = AI_PROVIDERS[0].id;
+    return cfg;
+  },
+
+  // Writes the whole config back. `expected` keeps a concurrent hand edit from
+  // being overwritten: reread just before writing, and retry once on a stale
+  // snapshot only when the field we set is still the same.
+  async aiSetConfig(patch, cx) {
+    let raw = null;
+    try { raw = await readTextFile(this.configPath()); } catch { raw = null; }
+    let current = {};
+    try { current = raw ? JSON.parse(raw) : {}; } catch { current = {}; }
+    const next = { ...AI_FALLBACK, ...current, ...patch };
+    const text = `${JSON.stringify(next, null, 2)}\n`;
+    try {
+      await writeTextFile(this.configPath(), text, raw);
+      this.aiCfg = next;
+    } catch (e) {
+      this.aiNote = `AI settings not saved: ${String(e).slice(0, 200)}`;
+    }
+    cx?.notify();
+  },
+
+  // Auth and model names come from OpenCode itself, not from this mod. Cached
+  // per copy; refreshed when the provider menu opens.
+  async aiLoadProviders(cx) {
+    if (checking()) return;
+    const [auth, models] = await Promise.all([
+      exec("opencode", ["auth", "list", "--format", "json"], { timeout: 15000 }).catch(() => ({ code: 1, stdout: "[]" })),
+      exec("opencode", ["models"], { timeout: 15000 }).catch(() => ({ code: 1, stdout: "" })),
+    ]);
+    let connected = [];
+    try { connected = (JSON.parse(auth.stdout) ?? []).map((p) => p.id); } catch { /* no auth */ }
+    const names = models.stdout.replace(/\r/g, "").split("\n").map((s) => s.trim()).filter(Boolean);
+    this.aiConnected = new Set(connected);
+    this.aiModels = Object.fromEntries(AI_PROVIDERS.map((p) => [p.id,
+      names.filter((n) => n.startsWith(p.prefix)).map((n) => n.slice(p.prefix.length)),
+    ]));
+    this.aiProvidersRead = Date.now();
+    cx?.notify();
+  },
+
+  // The picker's choices. Picking a provider keeps the model only when it
+  // belongs to that provider, so a stray id never silently runs elsewhere.
+  async aiSelectProvider(p, cx) {
+    const cfg = await this.aiConfig();
+    const keep = `${cfg.model ?? ""}`.startsWith(p.prefix) ? cfg.model : "";
+    this.aiMenuOpen = false;
+    await this.aiSetConfig({ provider: p.id, model: keep }, cx);
+  },
+
+  async aiSelectModel(full, cx) {
+    this.aiMenuOpen = false;
+    await this.aiSetConfig({ model: full }, cx);
+  },
+
+  aiConnect(provider, cx) {
+    // An interactive login needs a terminal, not a background exec.
+    run("tab.new", { name: `Connect ${provider.label}`, argv: ["opencode", "auth", "login", provider.target] });
+    this.aiMenuOpen = false;
+    cx?.notify();
   },
 
   async aiProvider(cfg) {
-    if (cfg.provider && cfg.provider !== "auto") {
-      if (AI_HTTP[cfg.provider]) return httpProvider(cfg.provider, cfg);
-      const p = AI_PROVIDERS[cfg.provider];
-      if (!p) throw new Error(`Unknown provider "${cfg.provider}" in config.json`);
-      return { kind: "cli", name: cfg.provider, ...p };
-    }
-    for (const name of AI_ORDER) {
-      try {
-        const r = await exec(name, ["--version"], { timeout: 8000 });
-        if (r.code === 0) return { kind: "cli", name, ...AI_PROVIDERS[name] };
-      } catch { /* not installed */ }
-    }
-    throw new Error("No AI CLI found. Install opencode, claude, copilot, codex or gemini, or set \"provider\": \"deepseek\" / \"opencode-go\" with an api_key in config.json");
+    const p = AI_PROVIDERS.find((x) => x.id === cfg.provider) ?? AI_PROVIDERS[0];
+    const model = `${cfg.model ?? ""}`.trim();
+    return {
+      kind: "cli",
+      name: "opencode",
+      label: p.label,
+      args: (prompt) => ["run", ...(model ? ["--model", model] : []), prompt],
+    };
   },
 
   // One AI draft. Only fills the message field: staging and committing stay
@@ -210,31 +202,17 @@ export const aiMethods = {
           branch: branch.code === 0 ? branch.stdout.trim() : "",
           log: log.code === 0 ? log.stdout.trim() : "",
           status: files.map((f) => `${f.status} ${f.path}`).join("\n"),
-          diff: clip(diff, Math.max(4000, Number(cfg.max_diff_chars) || AI_DEFAULTS.max_diff_chars)),
+          diff: clip(diff, Math.max(4000, Number(cfg.max_diff_chars) || AI_FALLBACK.max_diff_chars)),
           untracked: clip(untracked.join("\n\n"), 4000),
         }), 28000);
         const provider = await this.aiProvider(cfg);
-        const timeout = Math.min(Math.max(Number(cfg.timeout_ms) || AI_DEFAULTS.timeout_ms, 15000), 600000);
-        let raw;
-        if (provider.kind === "http") {
-          let done = false;
-          cx.timer.after(timeout, (cx) => {
-            if (done || run !== this.aiRun) return;
-            done = true; this.generating = false;
-            if (this.isCurrent(context)) { this.aiNote = `AI failed: ${provider.name} timed out after ${Math.round(timeout / 1000)}s`; cx.notify(); }
-          });
-          raw = await askHttp(provider, prompt, cfg, `herdr-changes-${Math.random().toString(36).slice(2, 12)}`);
-          if (done) return;
-          done = true;
-        } else {
-          const result = await exec(provider.name, provider.args(prompt, cfg), { cwd: root, on, timeout });
-          if (result.code !== 0) {
-            const why = stripAnsi(result.stderr || result.stdout).trim();
-            throw new Error((why || `${provider.name} exited with ${result.code}`).slice(0, 500));
-          }
-          raw = result.stdout;
+        const timeout = Math.min(Math.max(Number(cfg.timeout_ms) || AI_FALLBACK.timeout_ms, 15000), 600000);
+        const result = await exec(provider.name, provider.args(prompt), { cwd: root, on, timeout });
+        if (result.code !== 0) {
+          const why = stripAnsi(result.stderr || result.stdout).trim();
+          throw new Error((why || `${provider.name} exited with ${result.code}`).slice(0, 500));
         }
-        const message = cleanMessage(stripAnsi(raw));
+        const message = cleanMessage(stripAnsi(result.stdout));
         if (!message) throw new Error(`${provider.name} returned an empty message`);
         if (run === this.aiRun && this.isCurrent(context) && this.input.value() === before) {
           this.message = message;

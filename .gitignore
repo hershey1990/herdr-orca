@@ -3,4 +3,4 @@
 jsconfig.json
 node_modules/
 mods/*/.cache/
-mods/better-changes/config.json
+mods/better-changes/ai.json
