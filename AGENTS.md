@@ -137,6 +137,19 @@ this repo mirrors it. The direction of truth:
     PNG IHDR, GIF, BMP, JPEG SOF), and **the renderer caches decoded images
     per path** — regenerating the same filename keeps the stale size, so
     put the byte length in the filename (content-addressed) to bust it.
+16. **The runtime persists across reloads and strands tasks; 1024 is a hard
+    cap.** Every reload of a mod abandons its never-settling host tasks (the
+    `nextCommand` loop, both `watchFolder` loops, mid-flight `cx.spawn`s,
+    `cx.timer.every` handles) and they keep counting toward the per-runtime
+    limit of 1024. A mod reloaded ~100× — a config file written inside
+    `mods/` reloaded it on *every* picker click — dies at `init` with
+    `cx.spawn(fn) exceeded the per-runtime outstanding host task limit of
+    1024` (`herdr-app status` shows the stack naming the first spawn of
+    `init`). Reloading cannot clear it, it only adds: the fix is a window
+    restart, which is safe — terminals and agents live in `herdr-core` and
+    survive it (`herdr-app do window.close`, then reopen the app). Keep
+    user-writable config outside `mods/` (`data/better-changes/ai.json`) so
+    choices never reload the mod.
 
 ## Testing rules
 
