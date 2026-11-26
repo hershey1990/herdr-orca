@@ -482,11 +482,7 @@ export const sidebarMethods = {
       open: this.aiMenuOpen,
       focus: this.aiMenuFocus,
       anchor: "bottom_left",
-      onOpenChange: (open, cx) => {
-        this.aiMenuOpen = open;
-        if (open) this.aiLoadProviders(cx);
-        cx.notify();
-      },
+      onOpenChange: (open, cx) => this.aiMenu(cx, open),
       trigger,
       width: 250,
       children,

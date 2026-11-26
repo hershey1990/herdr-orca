@@ -158,10 +158,11 @@ menus (`my-menu`).
 - **Changes**: staging, commit/amend, history, diffs in one centre tab (Better Changes' own docs),
   plus an **AI ✦** button beside Commit (from hershey1990's Changes AI, MIT): drafts the commit
   message from the uncommitted changes — branch, recent subjects, full diff, excerpts of untracked
-  files — with a coding-agent CLI (opencode, claude, copilot, codex, gemini) or a direct API
-  (deepseek, opencode-go; `api_key` in `mods/better-changes/config.json`, not shipped). It only
-  fills the field; you review, edit and press Commit yourself. Errors show in red under the box.
-  Config is re-read on every click.
+  files — through OpenCode. A row under the message box picks the provider (OpenCode Go, GitHub
+  Copilot, ClinePass) and the model from `opencode models`, or Connects a provider with no
+  credentials. It only fills the field; you review, edit and press Commit yourself. Errors show
+  in red under the box. Config lives in `data/better-changes/ai.json` (outside `mods/`, so a
+  choice never reloads the panel), re-read on every click and when the picker opens.
 - Keys (merge `keys.json`): `cmd-n` new worktree, `cmd-shift-n` add project, `cmd-g` VS Code,
   `cmd-shift-e` Excalidraw; in this layout `cmd-shift-a` toggles Agents, `cmd-shift-b` the right
   panel, `cmd-alt-]` / `cmd-alt-[` next / previous space, `cmd-]` / `cmd-[` next / previous agent, `cmd-w` / `cmd-shift-w` close a tab / pane. Closing a tab by key asks first ("Close tab

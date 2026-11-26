@@ -78,8 +78,17 @@ export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null;
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
-    // Agents rewrite their OSC titles as the work moves; repaint cheaply.
-    cx.timer.every(2000, cx => cx.notify());
+    // Agents rewrite their OSC titles as the work moves. Repaint only when a
+    // visible label would change, so a quiet bar never redraws.
+    cx.timer.every(2000, (cx) => {
+      const active = spaces().find((s) => s.active);
+      const shown = new Set((active?.tabs ?? []).map((t) => t.id));
+      const sig = panes().filter((p) => shown.has(p.tab)).map((p) => `${p.pane}:${p.title}`).join("\u0001");
+      if (sig !== this.titleSig) {
+        this.titleSig = sig;
+        cx.notify();
+      }
+    });
     // "close-tab[:id]" / "close-pane[:id]" from cmd-w, cmd-shift-w (layout:orca-* keys) and my-menu's tab Close.
     // Only the keys send no id, so only they ask first; menu and button clicks close at once.
     cx.spawn(async (cx) => {

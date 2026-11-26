@@ -20,7 +20,18 @@ function folder(cwd) {
 }
 
 export default class Pane extends View {
-  init(_props, cx) { this.hovered = false; cx.timer.every(2000, cx => cx.notify()); }
+  init(_props, cx) {
+    this.hovered = false;
+    // Its own title/status as the work moves; repaint only on a real change.
+    cx.timer.every(2000, (cx) => {
+      const p = this.me();
+      const sig = `${p?.title ?? ""}\u0001${p?.status ?? ""}`;
+      if (sig !== this.titleSig) {
+        this.titleSig = sig;
+        cx.notify();
+      }
+    });
+  }
 
   me() {
     return panes().find((p) => p.pane === props()?.pane);

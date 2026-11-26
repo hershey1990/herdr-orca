@@ -12,10 +12,13 @@ from upstream (`personal` branch):
 ![The Changes panel with the commit checkboxes and the AI button](docs/screenshot-changes.png)
 
 - **AI commit button** — `better-changes` (vendored whole from munza/herdr-mods) gains an
-  **AI ✦** button beside Commit: drafts the commit message from the uncommitted changes with a
-  coding-agent CLI (opencode, claude, copilot, codex, gemini) or a direct API (deepseek,
-  opencode-go, `api_key` in `mods/better-changes/config.json`, gitignored). It only fills the
-  field; you review and press Commit. Also on `ctrl-shift-i` (`better-changes.ai`). Ported from
+  **AI ✦** button beside Commit: drafts the commit message from the uncommitted changes through
+  OpenCode, with a **model picker** row under the message box — OpenCode Go, GitHub Copilot or
+  ClinePass, each listing the models `opencode models` reports, and a Connect action for a
+  provider without credentials. Provider, model, language, style and limits live in
+  `~/.config/herdr-app/data/better-changes/ai.json` (outside the mod folder, so a choice never
+  reloads the panel). It only fills the field; you review and press Commit. Also on `ctrl-shift-i`
+  (`better-changes.ai`); `better-changes.ai-menu` opens the picker. Ported from
   [hershey1990/herdr-git-changes-ai](https://github.com/hershey1990/herdr-git-changes-ai)
   (MIT), which stays the standalone panel for any layout.
 - **Commit checkboxes and push options** — every changed file gets a checkbox

@@ -20,17 +20,20 @@ this repo mirrors it. The direction of truth:
   repo and hope — verify before claiming done.
 - `./sync.sh` syncs repo ← install (never the reverse). Upstream hardcoded
   `orca-2.json`; this fork reads `layouts/orca.json`.
-- Excluded from sync and commits: `gpui-kit.d.ts`, `herdr.d.ts`,
-  `jsconfig.json` (Herdr rewrites them per version) and
-  `mods/better-changes/config.json` (holds `api_key`; gitignored).
+- Excluded from sync and commits: `gpui-kit.d.ts`, `herdr.d.ts` and
+  `jsconfig.json` (Herdr rewrites them per version). The AI config is
+  `~/.config/herdr-app/data/better-changes/ai.json` — outside the repo and
+  outside `mods/`: a file written under `mods/` reloads the mod, which flashed
+  the whole window on every picker choice.
 
 ## What the fork adds (do not regress these)
 
 - **AI commit button** in `better-changes` (port of
   [herdr-git-changes-ai](https://github.com/hershey1990/herdr-git-changes-ai)):
-  `mods/better-changes/ai.js`, the ✎ AI ✦ button in `views/sidebar.js`,
-  config re-read from `config.json` on every click, key command
-  `better-changes.ai` (`ctrl-shift-i` in `layout:orca`).
+  `mods/better-changes/ai.js`, the ✎ AI ✦ button and the provider/model picker
+  row in `views/sidebar.js`, config in `data/better-changes/ai.json` re-read on
+  every click and when the picker opens, key commands `better-changes.ai`
+  (`ctrl-shift-i` in `layout:orca`) and `better-changes.ai-menu`.
 - **Commit checkboxes** (Zed-style: checked = staged; toggling stages or
   unstages that one file) and **Commit & Push / Push** options in the commit
   menu. A failed push keeps the commit and says so.

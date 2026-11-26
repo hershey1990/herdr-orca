@@ -165,11 +165,7 @@ class BetterChanges extends View {
   command(command, cx) {
     if (command === "refresh") this.refreshAll(cx);
     if (command === "ai") this.aiGenerate(cx);
-    if (command === "ai-menu") {
-      this.aiMenuOpen = !this.aiMenuOpen;
-      if (this.aiMenuOpen) this.aiLoadProviders(cx);
-      cx.notify();
-    }
+    if (command === "ai-menu") this.aiMenu(cx, !this.aiMenuOpen);
     if (command === "changes" || command === "commit") this.setTab(command, cx);
     if (command === "flat" || command === "tree") this.setView(command, cx);
     if (command === "inline" || command === "split") this.setDiffLayout(command, cx);

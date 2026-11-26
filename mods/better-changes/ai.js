@@ -7,7 +7,6 @@ import { exec, readTextFile, writeTextFile, appHome, checking, run } from "herdr
 // Reads write nothing under .git (no index refresh or lock, no fsmonitor cookie).
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 
-const CONFIG = "ai.json";
 const AI_FALLBACK = {
   provider: "opencode-go",
   model: "", // empty: let OpenCode pick the provider's own default
@@ -71,8 +70,12 @@ function buildPrompt(cfg, { root, branch, log, status, diff, untracked }) {
 }
 
 export const aiMethods = {
+  // Outside the mod folder on purpose: a file written under `mods/` reloads
+  // every copy of the mod (and its init re-renders every mod), which flashed
+  // the whole window on each picker choice. `data/` is this mod's own state
+  // folder and is written without a reload.
   configPath() {
-    return `${appHome()}/mods/better-changes/${CONFIG}`;
+    return `${appHome()}/data/better-changes/ai.json`;
   },
 
   // The one file to edit. A missing or broken file falls back to the defaults,
@@ -122,6 +125,18 @@ export const aiMethods = {
       names.filter((n) => n.startsWith(p.prefix)).map((n) => n.slice(p.prefix.length)),
     ]));
     this.aiProvidersRead = Date.now();
+    cx?.notify();
+  },
+
+  // Opening the picker (click or `better-changes.ai-menu`) re-reads ai.json and
+  // OpenCode's lists, so a hand edit shows without reloading the mod.
+  aiMenu(cx, open) {
+    this.aiMenuOpen = open;
+    if (open)
+      cx.spawn(async (cx) => {
+        this.aiCfg = await this.aiConfig();
+        await this.aiLoadProviders(cx);
+      });
     cx?.notify();
   },
 

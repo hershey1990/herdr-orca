@@ -246,8 +246,14 @@ export class Agents {
     // Each agent's last state and when it changed (ms), kept across restarts.
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
     this.pins = JSON.parse(localStorage.getItem("pins") ?? "[]");
-    // Titles change as agents work; keep the labels current.
-    cx.timer.every(2000, (cx) => cx.notify());
+    // Titles change as agents work; repaint only when a label would change.
+    cx.timer.every(2000, (cx) => {
+      const sig = agents().map((a) => `${a.address}:${a.title}`).join("\u0001");
+      if (sig !== this.titleSig) {
+        this.titleSig = sig;
+        cx.notify();
+      }
+    });
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
