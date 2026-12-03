@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { home, focused as focusedNow, run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, shared, setShared } from "herdr";
+import { home, focused as focusedNow, run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, shared } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -69,12 +69,9 @@ function items(p, git) {
         ...(git && tg.id ? [["Switch branch…", "branch-picker", { space: tg.id, folder, machine: (spaces().find((x) => x.id === tg.id)?.machine) ?? null }]] : []),
         ...(git ? [["Project settings…", "project-settings", { space: tg.id }]] : []),
         ...(git ? [["New worktree", "worktree", { space: tg.id, action: "new" }], ["Open worktree", "worktree", { space: tg.id, action: "open" }]] : []),
-        // hibernate mod: stop a space's programs (on this computer or another machine), or start them again.
-        // better-sidebar's folders: a repo files with its worktrees, any other space by itself.
         // better-sidebar's worktree notes: one note per checkout, edited in its dialog.
         ["Note…", "note", { space: tg.id }],
         ["Move to folder…", "move-folder", { space: tg.id }],
-        ...(tg.id ? [shared("hibernate.sleeping")?.[tg.id] ? ["Wake space", "hibernate", { action: "wake", space: tg.id }] : ["Sleep space", "hibernate", { action: "sleep", space: tg.id }]] : []),
         // A worktree space closes by removing its worktree (the dialog checks for unsaved work first).
         git === "linked" ? ["Close & remove worktree", "worktree", { space: tg.id, action: "remove" }] : ["Close", "space.close", { id: tg.id }],
       ];
@@ -96,7 +93,6 @@ const closes = (it) => it[0].startsWith("Close");
 
 function menuIcon(it) {
   const command = it[1];
-  if (command === "hibernate") return `mods/hibernate/${it[2].action === "wake" ? "sun" : "moon"}.svg`;
   const name = closes(it) ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "move-folder" ? "folder" : command === "note" ? "file-text" : command === "app.help" ? "terminal" : command === "app.theme" || command === "project-settings" ? "settings" : command === "pane.split" ? "panel-right" : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
 }
@@ -143,7 +139,6 @@ export default class Menu extends View {
     }
     else if (it[1] === "note") openOverlay({ mod: "better-sidebar", kind: "dialog", width: 460, height: 290, props: { view: "note", space: it[2].space } });
     else if (it[1] === "branch-picker") openOverlay({ mod: "branch-picker", kind: "dialog", width: 380, height: 520, props: it[2] });
-    else if (it[1] === "hibernate") setShared("hibernate.request", { nonce: Date.now(), ...it[2] });
     else run(it[1], it[2]);
   }
 

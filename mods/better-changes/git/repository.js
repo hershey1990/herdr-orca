@@ -66,13 +66,14 @@ export const gitMethods = {
   // ── Repository ────────────────────────────────────────────────────────────
 
   location() {
-    if (this.mode === "diff")
+    if (this.mode === "diff") {
       return (
         (shared("better-changes.diff-tabs") ?? {})[this.diffSpace]?.source ??
         this.source ??
         activeLocation()
       );
-    return this.source ?? activeLocation();
+    }
+    return activeLocation();
   },
 
   // Both folder and machine: the same path on two machines is two repositories.
@@ -105,6 +106,7 @@ export const gitMethods = {
         // A transient read failure (an agent holds .git files on Windows) must
         // not wipe a panel that already shows the repository: keep the list
         // and say it under the box. The full banner stays for "no repository".
+        if (this.indexPending?.size) this.indexPending.clear();
         if (this.isCurrent(context)) {
           if (this.root) this.readError = `Changes read failed: ${error.message}`.slice(0, 300);
           else this.error = error.message;
@@ -132,7 +134,7 @@ export const gitMethods = {
       this.branch ?? null,
       this.behind,
       this.committed?.total ?? null,
-      this.files.map((f) => `${f.path}:${f.status}:${f.staged ? 1 : 0}`).join("\n"),
+      this.files.map((f) => `${f.path}:${f.status}:${f.staged ? 1 : 0}:${f.add}:${f.del}`).join("\n"),
     ]);
   },
 
@@ -184,9 +186,29 @@ export const gitMethods = {
 
     const root = top.stdout.trim();
     const git = (args) => this.git(args, root, on);
-    const status = await readStatus(git);
+    const fastStatus = this.fastStatusRoot === root;
+    if (fastStatus) this.fastStatusRoot = null;
+    const status = await readStatus(git, !fastStatus);
     if (!this.isCurrent(context)) return;
     this.storeStatus(root, on, status);
+    if (fastStatus) this.indexPending?.clear();
+    if (fastStatus) {
+      const revision = this.statusRevision;
+      cx.spawn(async (cx) => {
+        try {
+          const detailed = await readStatus(git, true, status.statusText, status.hasHead);
+          if (!this.isCurrent(context) || this.statusRevision !== revision) return;
+          const before = this.stateSig();
+          this.storeStatus(root, on, detailed);
+          if (this.stateSig() !== before) cx.notify();
+        } catch (error) {
+          if (this.isCurrent(context) && this.statusRevision === revision) {
+            this.readError = `Changes read failed: ${error.message}`.slice(0, 300);
+            cx.notify();
+          }
+        }
+      });
+    }
     this.watch(root, cx);
 
     if (this.mode === "sidebar") {
@@ -209,6 +231,7 @@ export const gitMethods = {
     this.conflicts = this.conflictPaths.length > 0;
     this.error = null;
     this.readError = null;
+    this.statusRevision = (this.statusRevision ?? 0) + 1;
   },
 
   async readSidebarState(git, context, cx) {
@@ -283,25 +306,42 @@ export const gitMethods = {
   },
 
   indexAction(action, path, cx) {
-    if (!this.root || this.busy || this.contextKey() !== this.context) return;
+    if (!this.root || (this.busy && !this.indexRunning) || this.contextKey() !== this.context) return;
     const commands = path ? [this.indexArgs(action, path)] : this.bulkIndexCommands(action);
     const root = this.root;
     const on = this.on;
+    this.indexPending ??= new Map();
+    const affected = path
+      ? [path]
+      : this.allFiles
+          .filter((file) => !file.conflict && (action === "stage" ? file.unstaged : file.staged))
+          .map((file) => file.path);
+    for (const file of affected) this.indexPending.set(file, action === "stage");
+    this.indexQueue ??= [];
+    this.indexQueue.push({ action, commands, root, on });
     this.busy = true;
     this.note = null;
     cx.notify();
+    if (this.indexRunning) return;
+    this.indexRunning = true;
     cx.spawn(async (cx) => {
       try {
-        for (const args of commands) {
-          const result = await this.git(args, root, on);
-          if (result.code !== 0) throw Error((result.stderr || result.stdout).trim());
+        while (this.indexQueue.length) {
+          const job = this.indexQueue.shift();
+          for (const args of job.commands) {
+            const result = await this.git(args, job.root, job.on);
+            if (result.code !== 0) throw Error((result.stderr || result.stdout).trim());
+          }
+          this.reload = Date.now();
+          setShared("better-changes.reload", { root: job.root, on: job.on ?? null, at: this.reload });
         }
-        this.reload = Date.now();
-        setShared("better-changes.reload", { root, on: on ?? null, at: this.reload });
       } catch (error) {
-        this.note = `${action === "stage" ? "Stage" : "Unstage"} failed: ${error.message}`;
+        this.note = `Stage or unstage failed: ${error.message}`;
+        this.indexQueue.length = 0;
       } finally {
+        this.indexRunning = false;
         this.busy = false;
+        this.fastStatusRoot = root;
         this.refresh(cx);
         cx.notify();
       }

@@ -138,7 +138,7 @@
                 "tree": "Tree",
                 "flat": "Flat"
               },
-              "default": "tree"
+              "default": "flat"
             },
             "diff": {
               "title": "Diff",

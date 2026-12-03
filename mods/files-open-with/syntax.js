@@ -12,7 +12,7 @@ const LIGHT = { keyword: "#cf222e", string: "#0a3069", comment: "#6e7781", punct
 // Comment markers (`//`, `/*`) are punctuation here, so the two share a color.
 const TOKENS = ["keyword", "string", "comment", "punctuation", "function", "type", "number", "constant", "boolean", "string.escape"];
 
-const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html", md: "markdown", mdx: "markdown" };
+const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", astro: "js", svelte: "html", vue: "html", md: "markdown", mdx: "markdown" };
 
 // The highlighter's language for a file; env files (.env, .env.local, prod.env, .envrc) read as shell.
 export function languageFor(path) {

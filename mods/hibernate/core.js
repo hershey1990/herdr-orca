@@ -2,8 +2,8 @@
 import { hc, exec, home, readTextFile } from "herdr";
 import * as fs from "fs/promises";
 
-const SHELLS = new Set(["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "nu", "xonsh", "pwsh", "login"]);
-const base = (s) => String(s ?? "").split("/").pop().replace(/^-/, "");
+const SHELLS = new Set(["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "nu", "xonsh", "pwsh", "powershell", "login"]);
+const base = (s) => String(s ?? "").split(/[\\/]/).pop().replace(/^-/, "").replace(/\.exe$/i, "");
 const isShell = (s) => SHELLS.has(base(s));
 export const machineOf = (address) => (String(address).includes("/") ? String(address).split("/")[0] : null);
 
@@ -187,6 +187,26 @@ export async function describe(g) {
   };
 }
 
+// Snapshot a live terminal even when its foreground program is only the shell.
+export async function describeTerminal(g) {
+  const active = await describe(g);
+  if (active) return active.kind === "program" || !active.session ? { ...active, restore: "shell", running: true } : active;
+  if (!g || g.state !== "live") return null;
+  return {
+    address: g.address,
+    shellPid: g.pid,
+    argv: [],
+    cwd: g.cwd,
+    kind: "shell",
+    session: null,
+    name: g.name || "Terminal",
+    status: null,
+    space: g.labels?.["herdr.space"] ?? null,
+    tab: g.labels?.["herdr.tab"] ?? null,
+    parent: g.parent ?? null,
+  };
+}
+
 // Flags worth carrying over to a resumed agent.
 const KEEP = {
   claude: { flags: ["--dangerously-skip-permissions", "--verbose"], valued: ["--model", "--permission-mode", "--add-dir", "--agent"] },
@@ -249,6 +269,7 @@ export async function start(e) {
     // A retry types into this shell instead of opening another.
     e.address = address;
   } else if (!idleShell(g)) return false;
+  if (e.kind === "shell" || e.restore === "shell") return true;
   const r = await send(address, commandLine(e)).catch(() => null);
   return r?.code === 0;
 }
@@ -273,15 +294,18 @@ async function term(address) {
   if (r?.code !== 0) await exec("kill", ["-TERM", String(f.pid)], { on }).catch(() => null);
 }
 
+// Let known agents exit cleanly before the app closes their whole terminal.
+export async function prepareStop(cx, e) {
+  const exitKey = { claude: "/exit", codex: "/quit", copilot: "/exit", opencode: "/exit", omp: "/exit" }[e.kind];
+  if (!exitKey) return false;
+  if (e.status === "working" || e.status === "blocked") await hc(["interrupt", e.address, "--timeout", "5"]).catch(() => null);
+  await hc(["keys", e.address, exitKey, "enter"]).catch(() => null);
+  return waitIdle(cx, e.address, 10000);
+}
+
 // Stops what runs in a terminal and leaves its shell in place.
 export async function stop(cx, e) {
-  const exitKey = { claude: "/exit", codex: "/quit", copilot: "/exit", opencode: "/exit", omp: "/exit" }[e.kind];
-  if (exitKey) {
-    if (e.status === "working" || e.status === "blocked") await hc(["interrupt", e.address, "--timeout", "5"]).catch(() => null);
-    // Pressed as keys: a send from another machine reaches an agent as a tagged message, not a command.
-    await hc(["keys", e.address, exitKey, "enter"]).catch(() => null);
-    if (await waitIdle(cx, e.address, 10000)) return true;
-  }
+  if (await prepareStop(cx, e)) return true;
   await term(e.address);
   if (await waitIdle(cx, e.address, 5000)) return true;
   const g = await get(e.address);

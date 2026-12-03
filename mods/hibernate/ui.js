@@ -1,7 +1,7 @@
 // The two dialogs: confirm sleeping busy agents, and resume after a restart.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, closeOverlay, setShared, settings } from "herdr";
+import { theme, props, closeOverlay, setShared, shared, settings, run } from "herdr";
 
 const button = (t, id, label, primary, onClick) =>
   h_flex()
@@ -60,7 +60,8 @@ export const SleepDialog = {
   },
   yes() {
     const p = props();
-    setShared("hibernate.request", { nonce: Date.now(), action: "sleep", space: p.space, confirmed: true });
+    if (p.spaces?.length) setShared("hibernate.request", { nonce: Date.now(), action: "sleep-group", spaces: p.spaces, name: p.name, confirmed: true });
+    else run(`hibernate.sleep:${p.space}:confirmed`);
     closeOverlay(p.overlay);
   },
   render(v) {
@@ -69,18 +70,17 @@ export const SleepDialog = {
     return frame(
       v,
       t,
-      `Sleep ${p.name ?? "space"}?`,
+      `Hibernate ${p.name ?? "project"}?`,
       [
-        div().child("Still busy:"),
         ...(p.busy ?? []).map((b, i) => div().id(`b${i}`).text_color(t.foreground).child(`• ${b}`)),
-        div().child("Sleeping interrupts them. Waking resumes their conversations where they stopped."),
+        div().child("Hibernate stops project terminals. A Hibernate tab keeps the space in the sidebar without leaving a shell running. On return, supported saved agent sessions resume; other terminals open as shells."),
       ],
       h_flex()
         .justify_end()
         .gap(8)
         .text_size(12)
         .child(button(t, "no", "Cancel", false, () => closeOverlay(props().overlay)))
-        .child(button(t, "yes", "Sleep anyway", true, () => SleepDialog.yes())),
+        .child(button(t, "yes", "Hibernate now", true, () => SleepDialog.yes())),
       (e) => {
         if (e.key === "enter") SleepDialog.yes();
         else if (e.key === "escape") closeOverlay(props().overlay);
@@ -90,6 +90,19 @@ export const SleepDialog = {
     );
   },
 };
+export const AsleepView = {
+  render() {
+    const t = theme();
+    const p = props() ?? {};
+    const asleep = Boolean((shared("hibernate.sleeping") ?? {})[p.space]);
+    const request = () => run(`hibernate.${asleep ? "wake" : "sleep"}:${p.space}`);
+    return v_flex().id("hibernate-asleep").size_full().justify_center().items_center().gap(12).p(24).bg(t.surface).text_color(t.foreground)
+      .child(div().text_size(16).font_semibold().child(asleep ? `${p.name ?? "Project"} is asleep` : `${p.name ?? "Project"} is not asleep`))
+      .child(div().text_size(12).text_color(t.muted).child(asleep ? "No terminal processes are running." : "Hibernate did not finish. Retry to stop the remaining terminals."))
+      .child(button(t, "hibernate-wake", asleep ? "Reopen project" : "Retry Hibernate", true, request));
+  },
+};
+
 
 export const ResumeDialog = {
   init(v, cx) {

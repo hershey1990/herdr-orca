@@ -7,25 +7,34 @@ const LOG_FORMAT = "--format=%H%x00%h%x00%an%x00%ae%x00%at%x00%s%x00%b%x1e";
 
 const lines = (text) => text.split("\n").filter(Boolean);
 
-export async function readStatus(git) {
-  const status = await git([
-    "status",
-    "--porcelain=v1",
-    "-z",
-    "--no-renames",
-    "--untracked-files=all",
-  ]);
+export async function readStatus(git, includeStats = true, statusText = null, knownHead = null) {
+  const status = statusText === null
+    ? await git([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+      ])
+    : { code: 0, stdout: statusText };
   if (status.code !== 0) throw Error(status.stderr || "Cannot read changes");
 
-  const staged = await git(["diff", "--cached", "--numstat", "-z", ...NO_HELPERS]);
-  const unstaged = await git(["diff", "--numstat", "-z", ...NO_HELPERS]);
-  if (staged.code !== 0) throw Error(staged.stderr || "Cannot read change statistics");
-  if (unstaged.code !== 0) throw Error(unstaged.stderr || "Cannot read change statistics");
+  let numstats = ["", ""];
+  if (includeStats) {
+    const staged = await git(["diff", "--cached", "--numstat", "-z", ...NO_HELPERS]);
+    const unstaged = await git(["diff", "--numstat", "-z", ...NO_HELPERS]);
+    if (staged.code !== 0) throw Error(staged.stderr || "Cannot read change statistics");
+    if (unstaged.code !== 0) throw Error(unstaged.stderr || "Cannot read change statistics");
+    numstats = [staged.stdout, unstaged.stdout];
+  }
 
-  const head = await git(["rev-parse", "--verify", "HEAD"]);
+  const head = knownHead === null
+    ? await git(["rev-parse", "--verify", "HEAD"])
+    : { code: knownHead ? 0 : 1 };
   return {
-    files: changedFiles(status.stdout, [staged.stdout, unstaged.stdout]),
+    files: changedFiles(status.stdout, numstats),
     hasHead: head.code === 0,
+    statusText: status.stdout,
   };
 }
 

@@ -1,5 +1,5 @@
-// Better Sidebar: spaces, agents, a footer and a right panel toggle. A layout puts
-// one copy per block, and `view` in its props picks which part it draws.
+// Better Sidebar: spaces, live agent titles, a footer and a right panel toggle.
+// Each layout block has one copy; `view` in props chooses the part it draws.
 import { View } from "gpui-kit";
 import { props } from "herdr";
 import { Spaces } from "./views/spaces.js";

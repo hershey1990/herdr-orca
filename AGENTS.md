@@ -46,9 +46,12 @@ this repo mirrors it. The direction of truth:
 - **New space from folder** (my-new-menu row + Spaces-header 📁 icon):
   spawn first, then `pickFolder`-style dialog, then `space.new {folder}` —
   see "runtime traps" below.
-- **Files panel fixes** (`mods/files-open-with/panel.js`): one PowerShell
-  process lists root + every expanded folder per refresh; the tree anchors
-  on the space folder (a pane outside the project cannot re-root it).
+- **Files panel** (`mods/files-open-with/panel.js`): one PowerShell process
+  lists root + opened folders per refresh; on Git repos, a bounded background
+  index warms non-ignored, non-linked directories in batches of 12 (5,000-entry
+  cap). Cached rows render immediately; expansion refreshes in the background.
+  The tree stays anchored to the space folder; a pane outside the project
+  cannot re-root it.
 - **Changes panel anchor** (`mods/better-changes/git/repository.js`): same
   anchor rules; a bare-home folder is not an anchor at all; the no-repo
   banner shows the folder it looked at.
@@ -68,6 +71,11 @@ this repo mirrors it. The direction of truth:
   matches `directory`). Lookups are cached by `pid+cwd+argv` — a process per
   30s pass was 3–11s of CPU; the cache makes it once per agent lifetime.
   `after_restart: "auto"` is set in `mods/hibernate/mod.json`.
+- **Project hibernation** (`mods/hibernate/`): snapshots live terminals before
+  stopping agents and closing every terminal tree through Herdr's `terminal.kill`.
+  A mod-only Hibernate tab keeps the space in the sidebar; no shell process stays
+  running. Folder actions cover spaces on that machine. On-open wake is the default;
+  only recognized agents with a saved session resume.
 
 ## Runtime traps (each one cost a session)
 
@@ -171,6 +179,5 @@ this repo mirrors it. The direction of truth:
 - The user's `herdr-git-changes-ai` repo is the standalone upstream of the
   AI button — cross-linked from both READMEs; keep both sides current when
   the button changes.
-- Windows 11 ARM64, PowerShell 7, Git for Windows, Zed under
-  `%LOCALAPPDATA%\Programs\Zed` (its `zed` on PATH is a bash shim — use
-  `bin\Zed.exe`). Herdr 0.1.17 (verified: `herdr-app check` on every mod, layout round-trip, panels render); mods upstream targeted 0.1.13.
+- Windows 11 ARM64, PowerShell 7, Git for Windows, Zed under `%LOCALAPPDATA%\Programs\Zed` (its `zed` on PATH is a bash shim — use `bin\Zed.exe`). Herdr 0.1.20; `orca-modern` is cloned from shipped `main` with the personal Orca panels and sidebar.
+  Re-run `herdr-app check` and inspect the live layout after core upgrades; mods upstream targeted 0.1.13.

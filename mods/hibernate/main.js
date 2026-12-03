@@ -1,11 +1,11 @@
-// hibernate: sleep/wake a space's programs (shells stay) and offer to resume after a reboot
+// hibernate: stop project agents and keep a mod-only tab so the space survives; resume saved sessions on wake.
 // or core loss. Docked in a 0px block; as an overlay (props.view) it draws its dialogs.
 
 import { View, div } from "gpui-kit";
-import { spaces, machines, shared, setShared, notify, openOverlay, closeOverlay, appHome, props, focused, nextCommand, exec, readTextFile, writeTextFile, window } from "herdr";
+import { spaces, panes, machines, shared, setShared, notify, openOverlay, closeOverlay, appHome, props, focused, nextCommand, exec, run, readTextFile, writeTextFile, checking } from "herdr";
 import * as fs from "fs/promises";
-import { get, list, describe, idleShell, start, stop, commandLine, machineOf } from "./core.js";
-import { SleepDialog, ResumeDialog } from "./ui.js";
+import { get, list, describe, describeTerminal, idleShell, start, stop, commandLine, machineOf } from "./core.js";
+import { SleepDialog, ResumeDialog, AsleepView } from "./ui.js";
 import { loadSettings } from "./settings.js";
 
 const DIR = () => `${appHome()}/data/hibernate`;
@@ -13,15 +13,17 @@ const FILE = () => `${DIR()}/state.json`;
 const LOST_GRACE = 15 * 60 * 1000;
 const local = (address) => !String(address).includes("/");
 // mod.json `settings` (Mod settings, mod.schema.json): when sleeping spaces wake, and what a restart does.
-const DEFAULTS = { wake: "manual", after_restart: "ask" };
+const DEFAULTS = { wake: "open", after_restart: "ask" };
 const offline = (id) => machines().find((m) => m.name === machineOf(id))?.layout !== "ready";
-const busy = (e) => !e.parent && (e.status === "working" || e.status === "blocked");
+const busy = (e) => e.running || (e.kind !== "shell" && !["idle", "done"].includes(e.status));
 
 export default class Hibernate extends View {
   init(p, cx) {
     this.view = p?.view ?? props()?.view;
     if (this.view === "sleep") return SleepDialog.init(this, cx);
     if (this.view === "resume") return ResumeDialog.init(this, cx);
+    if (this.view === "asleep") return;
+    if (checking()) return;
     this.state = { sleeping: {}, rolling: { at: 0, items: {} }, pending: [] };
     this.settings = DEFAULTS;
     this.lastSpace = focused()?.space ?? null;
@@ -37,6 +39,7 @@ export default class Hibernate extends View {
       const { settings, problems } = await loadSettings("hibernate", DEFAULTS);
       this.settings = settings;
       for (const problem of problems) console.warn(`hibernate mod.json settings: ${problem}`);
+      await this.reconcileSleeping();
       this.publish();
       await this.noteLaunch();
       await this.pass(cx);
@@ -47,10 +50,10 @@ export default class Hibernate extends View {
     // or "hibernate.resume" (everything waiting after a restart).
     cx.spawn(async (cx) => {
       for (;;) {
-        const [action, id] = String(await nextCommand()).split(":");
+        const [action, id, confirmation] = String(await nextCommand()).split(":");
         const space = id || focused()?.space;
         if (action === "resume") this.enqueue(cx, () => this.answer({ resume: this.state.pending.map((p) => p.address) }));
-        else if (space && (action === "sleep" || action === "wake")) this.enqueue(cx, (cx) => (action === "sleep" ? this.sleep(cx, space, false) : this.wake(space)));
+        else if (space && (action === "sleep" || action === "wake")) this.enqueue(cx, (cx) => (action === "sleep" ? this.sleep(cx, space, confirmation === "confirmed") : this.wake(space)));
       }
     });
   }
@@ -85,10 +88,11 @@ export default class Hibernate extends View {
     const cur = focused()?.space ?? null;
     if (cur !== this.lastSpace) {
       this.lastSpace = cur;
-      if (this.settings.wake === "open" && cur && this.state.sleeping[cur]) this.enqueue(cx, () => this.wake(cur));
+      if (this.settings.wake === "open" && cur && this.state.sleeping[cur]?.complete === true) this.enqueue(cx, () => this.wake(cur));
     }
     // "wake": "start": each space once its machine is loaded after Herdr starts.
     for (const id of this.toWake) {
+      if (this.state.sleeping[id]?.complete !== true) { this.toWake.delete(id); continue; }
       if (!spaces().some((s) => s.id === id) || offline(id)) continue;
       this.toWake.delete(id);
       const at = this.state.sleeping[id]?.at;
@@ -100,6 +104,8 @@ export default class Hibernate extends View {
       this.seen = r.nonce;
       if (r.action === "sleep") this.enqueue(cx, (cx) => this.sleep(cx, r.space, !!r.confirmed));
       else if (r.action === "wake") this.enqueue(cx, () => this.wake(r.space));
+      else if (r.action === "sleep-group") this.enqueue(cx, (cx) => this.sleepMany(cx, r.spaces, !!r.confirmed, r.name));
+      else if (r.action === "wake-group") this.enqueue(cx, () => this.wakeMany(r.spaces, r.name));
     }
     const a = shared("hibernate.answer");
     if (a && a.nonce !== this.seenAnswer) {
@@ -116,7 +122,8 @@ export default class Hibernate extends View {
     if (!launch || launch === this.state.launch) return;
     this.state.launch = launch;
     await this.save();
-    if (this.settings.wake === "start" && Object.keys(this.state.sleeping).length) this.toWake = new Set(Object.keys(this.state.sleeping));
+    const sleeping = Object.entries(this.state.sleeping).filter(([, s]) => s.complete === true).map(([id]) => id);
+    if (this.settings.wake === "start" && sleeping.length) this.toWake = new Set(sleeping);
   }
 
   // Changes one setting in mod.json; Herdr then reloads this mod with it.
@@ -145,9 +152,51 @@ export default class Hibernate extends View {
 
   publish() {
     const v = {};
-    for (const [id, s] of Object.entries(this.state.sleeping)) v[id] = { at: s.at, count: s.items.filter((e) => !e.parent).length };
+    for (const [id, s] of Object.entries(this.state.sleeping)) if (s.complete === true) v[id] = { at: s.at, count: (s.items ?? []).filter((e) => !e.parent).length };
     if (JSON.stringify(v) !== JSON.stringify(shared("hibernate.sleeping") ?? {})) setShared("hibernate.sleeping", v);
   }
+  sleepTab(id) {
+    const space = spaces().find((s) => s.id === id);
+    return space?.tabs.find((t) => panes().some((p) => p.tab === t.id && p.mod === "hibernate"))?.id ?? null;
+  }
+
+  async createSleepTab(cx, plan) {
+    const existing = this.sleepTab(plan.id);
+    if (existing) return existing;
+    const before = new Set(spaces().find((s) => s.id === plan.id)?.tabs.map((t) => t.id) ?? []);
+    run("tab.new", { name: "Hibernated", space: plan.id, mod: "hibernate", props: { view: "asleep", space: plan.id, name: plan.space.name }, focus: false });
+    for (let left = 40; left > 0; left--) {
+      const tab = spaces().find((s) => s.id === plan.id)?.tabs.find((t) => !before.has(t.id) && panes().some((p) => p.tab === t.id && p.mod === "hibernate"));
+      if (tab) return tab.id;
+      await cx.sleep(50);
+    }
+    return null;
+  }
+
+
+  async hibernated(id, placeholder) {
+    const space = spaces().find((s) => s.id === id);
+    const tab = placeholder ?? this.sleepTab(id);
+    if (!space || !tab || !space.tabs.some((t) => t.id === tab) || !panes().some((p) => p.tab === tab && p.mod === "hibernate")) return false;
+    try { return !(await this.spaceTerminals(space)).some((terminal) => terminal.state === "live"); } catch { return false; }
+  }
+
+  async reconcileSleeping() {
+    let dirty = false;
+    for (const [id, s] of Object.entries(this.state.sleeping)) {
+      if (offline(id)) continue;
+      const placeholder = s.placeholder ?? this.sleepTab(id);
+      const complete = await this.hibernated(id, placeholder);
+      if (placeholder && s.placeholder !== placeholder) s.placeholder = placeholder, (dirty = true);
+      if (s.complete === complete) continue;
+      if (s.complete === true && !complete) notify({ title: `${s.name} is no longer asleep`, body: "A project terminal is still running or its hibernation tab is missing.", level: "warning" });
+      s.complete = complete;
+      dirty = true;
+    }
+    if (dirty) await this.save();
+  }
+
+
 
   // Every terminal belonging to a space, with sub-agents of those.
   async spaceTerminals(space) {
@@ -163,56 +212,170 @@ export default class Hibernate extends View {
     // A parent outside the space (an agent elsewhere started it) won't take it down: it's a program of its own here.
     return all.filter((g) => mine.has(g.address)).map((g) => (g.parent && !mine.has(g.parent) ? { ...g, parent: null } : g));
   }
-
   async sleep(cx, id, confirmed) {
-    const space = spaces().find((s) => s.id === id);
-    if (!space) return;
-    if (!space.machine && window().platform === "windows") return notify({ title: "Sleep needs ps and kill on the space's machine", body: "This Windows computer lacks them. Spaces on WSL or another machine work.", level: "warning" });
-    if (offline(id)) return notify({ title: `${space.name}'s machine is offline`, level: "warning" });
-    if (this.state.sleeping[id]) return;
-    let entries;
-    try {
-      entries = (await Promise.all((await this.spaceTerminals(space)).map(describe))).filter(Boolean);
-    } catch {
-      return notify({ title: `${space.name}: can't reach its machine`, level: "warning" });
-    }
-    if (!entries.some((e) => !e.parent)) return notify({ title: `Nothing running in ${space.name}`, level: "info" });
-    const working = entries.filter(busy);
-    if (working.length && !confirmed) {
-      openOverlay({ mod: "hibernate", kind: "dialog", modal: true, width: 440, height: 230 + 22 * working.length, props: { view: "sleep", space: id, name: space.name, busy: working.map((e) => `${e.name} is ${e.status}`) } });
-      return;
-    }
-    this.state.sleeping[id] = { at: Date.now(), name: space.name, items: entries };
-    await this.save();
-    this.publish();
-    const tops = entries.filter((e) => !e.parent);
-    const ok = await Promise.all(tops.map((e) => stop(cx, e)));
-    const failed = tops.filter((_, i) => !ok[i]).map((e) => e.name);
-    notify(
-      failed.length
-        ? { title: `${space.name} is asleep, but some programs didn't stop`, body: failed.join(", "), level: "warning" }
-        : { title: `${space.name} is asleep`, body: `${tops.length} program${tops.length === 1 ? "" : "s"} stopped. Wake it from the space menu.`, level: "success" },
-    );
+    return this.sleepMany(cx, [id], confirmed);
   }
 
-  async wake(id) {
+  async sleepMany(cx, ids, confirmed, label = null) {
+    if (window()?.platform === "windows" && spaces().some((s) => ids?.includes(s.id) && !s.machine)) {
+      return notify({ title: "Sleep needs ps and kill on the space's machine", body: "This Windows computer lacks them. Spaces on WSL or another machine work.", level: "warning" });
+    }
+
+    const plans = [];
+    for (const id of [...new Set(ids ?? [])]) {
+      const space = spaces().find((s) => s.id === id);
+      if (!space) continue;
+      if (offline(id)) {
+        notify({ title: `${space.name}'s machine is offline`, level: "warning" });
+        continue;
+      }
+      const previous = this.state.sleeping[id];
+      // Reconcile against live terminals; a saved complete bit can be stale after a wake.
+      let terminals;
+      try {
+        terminals = await this.spaceTerminals(space);
+      } catch {
+        notify({ title: `${space.name}: can't reach its machine`, level: "warning" });
+        continue;
+      }
+      let liveItems;
+      try {
+        liveItems = (await Promise.all(terminals.map(describeTerminal))).filter(Boolean);
+      } catch {
+        notify({ title: `${space.name}: can't snapshot its terminals`, level: "warning" });
+        continue;
+      }
+      const byAddress = new Map();
+      for (const old of previous?.items ?? []) {
+        if (old.session && liveItems.some((e) => e.address !== old.address && e.session === old.session && e.kind === old.kind && e.cwd === old.cwd)) continue;
+        byAddress.set(old.address, old);
+      }
+      for (const e of liveItems) {
+        const old = byAddress.get(e.address);
+        if (old && old.kind !== "shell" && e.kind === "shell") continue;
+        byAddress.set(e.address, e);
+      }
+      const items = [...byAddress.values()];
+      if (items.some((e) => !e.parent)) plans.push({ id, space, items, liveItems });
+    }
+    if (!plans.length) return notify({ title: label ? `Nothing running in ${label}` : "Nothing running in this project", level: "info" });
+    const working = plans.flatMap(({ space, liveItems }) => liveItems.filter(busy).map((e) => `${space.name}: ${e.name} is ${e.status ?? "running"}`));
+    if (working.length && !confirmed) {
+      openOverlay({ mod: "hibernate", kind: "dialog", modal: true, width: 440, height: 230 + 22 * working.length,
+        props: { view: "sleep", spaces: plans.map((p) => p.id), space: plans.length === 1 ? plans[0].id : null,
+          name: label ?? plans[0].space.name, busy: working } });
+      return;
+    }
+    for (const plan of plans) {
+      this.state.sleeping[plan.id] = { ...(this.state.sleeping[plan.id] ?? {}), at: Date.now(), name: plan.space.name, items: plan.items, complete: false };
+    }
+    await this.save();
+    this.publish();
+    notify({ title: `${label ?? plans[0].space.name} hibernating`, body: "Stopping project processes…", level: "info" });
+    const issues = new Map();
+    const note = (id, message) => issues.set(id, message);
+    for (const plan of plans) {
+      const placeholder = await this.createSleepTab(cx, plan);
+      if (!placeholder) {
+        note(plan.id, `${plan.space.name}: couldn't keep its space without a terminal`);
+        continue;
+      }
+      plan.placeholder = placeholder;
+      this.state.sleeping[plan.id].placeholder = placeholder;
+      await this.save();
+      const ordered = plan.items.filter((e) => e.parent).concat(plan.items.filter((e) => !e.parent));
+      const tabsToClose = new Set();
+      for (const e of ordered) {
+        const machine = machineOf(e.address);
+        if (e.tab) tabsToClose.add(machine ? `${machine}/${e.tab}` : e.tab);
+        const before = await get(e.address);
+        if (!before || before.state !== "live") continue;
+        if (e.kind !== "shell") await stop(cx, e).catch(() => false);
+      }
+      plan.tabsToClose = [...tabsToClose];
+      for (const tab of tabsToClose) run("tab.close", { id: tab, confirmed: true });
+    }
+    await this.finishSleepPlans(cx, plans, issues, label);
+  }
+
+  async finishSleepPlans(cx, plans, issues, label) {
+    for (const plan of plans) {
+      const ordered = plan.items.filter((e) => e.parent).concat(plan.items.filter((e) => !e.parent));
+      for (const e of ordered) {
+        let ended = false;
+        for (let left = 5000; left > 0; left -= 250) {
+          const current = await get(e.address);
+          if (!current || current.state !== "live") { ended = true; break; }
+          await cx.sleep(250);
+        }
+        if (!ended) issues.set(plan.id, `${plan.space.name}: ${e.name} is still running`);
+      }
+    }
+    const failures = [];
+    for (const plan of plans) {
+      let current = spaces().find((s) => s.id === plan.id);
+      let stillOpen = (plan.tabsToClose ?? []).filter((tab) => current?.tabs.some((t) => t.id === tab));
+      for (let left = 5000; stillOpen.length && left > 0; left -= 100) {
+        await cx.sleep(100);
+        current = spaces().find((s) => s.id === plan.id);
+        stillOpen = (plan.tabsToClose ?? []).filter((tab) => current?.tabs.some((t) => t.id === tab));
+      }
+      if (stillOpen.length) issues.set(plan.id, `${plan.space.name}: original terminal tabs are still open`);
+      const complete = stillOpen.length === 0 && await this.hibernated(plan.id, plan.placeholder);
+      const s = this.state.sleeping[plan.id];
+      s.items = plan.items;
+      if (plan.placeholder) s.placeholder = plan.placeholder;
+      s.complete = complete;
+      if (complete) s.at = Date.now();
+      else failures.push(issues.get(plan.id) ?? `${plan.space.name}: terminals are still running or its hibernation tab is missing`);
+    }
+    await this.save();
+    this.publish();
+    notify(failures.length
+      ? { title: `Hibernate incomplete${label ? ` · ${label}` : ""}`, body: failures.join(", "), level: "warning" }
+      : { title: `${label ?? plans[0].space.name} hibernated`, body: "Project terminals stopped. Its Hibernate tab keeps the sidebar entry without a shell.", level: "success" });
+  }
+
+  async wakeMany(ids, label = "folder") {
+    let woke = 0;
+    const failed = [];
+    for (const id of [...new Set(ids ?? [])]) {
+      const name = this.state.sleeping[id]?.name ?? id;
+      if (await this.wake(id, false)) woke++;
+      else if (this.state.sleeping[id]) failed.push(name);
+    }
+    if (failed.length) notify({ title: `${label} partly awake`, body: `${woke} reopened; still asleep: ${failed.join(", ")}`, level: "warning" });
+    else if (woke) notify({ title: `${label} awake`, body: `${woke} project${woke === 1 ? "" : "s"} reopened.`, level: "success" });
+  }
+
+  async wake(id, announce = true) {
     const s = this.state.sleeping[id];
-    if (!s) return;
-    if (offline(id)) return notify({ title: `${s.name}'s machine is offline`, level: "warning" });
-    this.toWake.delete(id); // woken now: a later sleep isn't this launch's to wake
+    if (!s) return false;
+    if (offline(id)) {
+      if (announce) notify({ title: `${s.name}'s machine is offline`, level: "warning" });
+      return false;
+    }
+    this.toWake.delete(id);
+    const placeholder = s.placeholder ?? this.sleepTab(id);
     const tops = s.items.filter((e) => !e.parent);
     const ok = await Promise.all(tops.map(start));
     const skipped = tops.filter((_, i) => !ok[i]);
-    // What didn't start stays asleep for the next wake; sub-agents are never resumed.
-    if (skipped.length) s.items = skipped;
-    else delete this.state.sleeping[id];
+    if (skipped.length) {
+      s.items = skipped;
+      if (ok.some(Boolean) && placeholder) run("tab.close", { id: placeholder });
+      s.complete = await this.hibernated(id, placeholder);
+    } else {
+      if (placeholder) run("tab.close", { id: placeholder });
+      delete this.state.sleeping[id];
+    }
     await this.save();
     this.publish();
-    notify(
+    if (announce) notify(
       skipped.length
         ? { title: `${s.name} is still partly asleep`, body: `Not restarted (busy or gone): ${skipped.map((e) => e.name).join(", ")}`, level: "warning" }
         : { title: `${s.name} is awake`, body: `${tops.length} program${tops.length === 1 ? "" : "s"} resumed.`, level: "success" },
     );
+    return skipped.length === 0;
   }
 
   // Rolling snapshot, and loss detection: a recovered terminal keeps its address
@@ -220,8 +383,10 @@ export default class Hibernate extends View {
   async pass(_cx) {
     const ids = new Set(spaces().map((s) => s.id));
     let pruned = false;
-    for (const id of Object.keys(this.state.sleeping)) if (!offline(id) && !ids.has(id)) delete this.state.sleeping[id], (pruned = true);
-    if (pruned) await this.save(), this.publish();
+    for (const id of Object.keys(this.state.sleeping)) if (this.state.sleeping[id]?.complete === true && !offline(id) && !ids.has(id)) delete this.state.sleeping[id], (pruned = true);
+    if (pruned) await this.save();
+    await this.reconcileSleeping();
+    this.publish();
     const live = (await Promise.all((await list()).filter((t) => local(t.address)).map((t) => get(t.address)))).filter(Boolean);
     const byAddress = new Map(live.map((g) => [g.address, g]));
     const next = {};
@@ -323,6 +488,7 @@ export default class Hibernate extends View {
   render(cx) {
     if (this.view === "sleep") return SleepDialog.render(this, cx);
     if (this.view === "resume") return ResumeDialog.render(this, cx);
+    if (this.view === "asleep") return AsleepView.render(this, cx);
     return div().id("hibernate").size_full();
   }
 }

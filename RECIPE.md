@@ -98,27 +98,21 @@ menus (`my-menu`).
   open space on the same machine is in that checkout, the dialog turns into **Close space**: the
   folder shows Kept, it names the other space, and only this space closes.
 - **Badges**: click opens the issue/PR viewer; ⌘-click opens GitHub.
-- **Sleep a space** (space menu → **Sleep space**, or **Sleep** in the resource meter): every program
-  in its tabs is recorded (argv, folder, and for Claude its session id from
-  `~/.claude/sessions/<pid>.json`, for Codex from its open rollout file) to
-  `data/hibernate/state.json`, then stopped: agents get an interrupt and `/exit` (`/quit` for Codex),
-  other programs SIGTERM to their process group, SIGKILL last. The shells, panes and tabs stay. A
-  working or blocked agent asks first. **Wake space** types `cd <folder> && <command>` into each idle
-  shell: `claude --resume <id>` (keeping flags like `--model`), `codex resume --no-daemon <id>`, or
-  the original command; a terminal that's gone gets a new shell in the same tab.
+- **Hibernate a project** (space menu → **Hibernate project**): save each terminal's folder, tab and supported agent session, then stop its agent and close every terminal tree with Herdr's `terminal.kill`. A mod-only Hibernate tab keeps the space in the sidebar; no shell remains running. Busy agents and unrecognized running programs require confirmation. Selecting the project recreates closed terminals in their saved tabs; agents resume only when a supported session ID was saved, and arbitrary shell state or commands are not restored.
+  For a single space, the project-menu Hibernate action dispatches `hibernate.sleep:<space id>` in a spawned callback before closing its popup; the busy-agent confirmation sends the same command with `:confirmed`. Folder actions remain grouped.
+- **Hibernate a folder** (folder menu → **Hibernate spaces**): applies the same operation to every space filed under that folder on that machine. If some are already asleep, the menu offers to wake those spaces.
+- **Wake on open** (default): selecting a hibernated space recreates closed terminals and removes the Hibernate tab. Manual wakes from the space menu or resource meter remain available; On start wakes after Herdr opens.
 - **After a restart**: every 30s the mod records what each Herdr terminal runs (written only on a
   change). A reboot or a lost herdr-core brings kept terminals back as shells with a **new** shell
   pid; those are offered in a dialog (a checkbox each, Resume all, Not now, "Resume automatically next
   time"). A program you exited keeps its shell pid, so it's never offered.
-- **Settings** (Mod settings → Hibernate, `mod.schema.json`), short labels so the choice buttons
-  leave the description room: **Wake sleeping spaces**: Manual (default: the space menu or the
-  meter), On open (going to the space), On start (once per Herdr launch). **After a restart**: Ask
-  (default), Automatic, Off.
+- **Settings** (Mod settings → Hibernate, `mod.schema.json`): **Wake sleeping spaces** is On open
+  by default, Manual, or On start. **After a restart**: Ask (default), Automatic, Off.
 - **Resource meter**: one `ps` every 5s (30s while the window isn't in front) sums each local
   terminal's process tree by space, plus Herdr's own app and core. CPU is a share of all cores:
   yellow from 30%, red from 60%; memory yellow from 30% of RAM, red from 50%. Click: spaces by
   memory with CPU, memory and heaviest process, expanding to terminals (click one to go to it), a
-  Herdr row, and Sleep / Wake per space.
+  Herdr row, and Hibernate / Reopen per space.
 - **Issues** (from the sidebar nav): Issues/PRs/Projects tabs (Projects: the repo's GitHub
   Projects as a board or table, Group by, a Filter panel for iterations and fields, field edits), repo picker, filters, assignee/status menus
   (anchored under the control), Start/Open per row. **Start** opens Create worktree with that issue
@@ -191,8 +185,7 @@ from hershey1990/herdr-git-changes-ai).
   `better-sidebar.groups` (`{groups: [{id, name, color, home}], projects: {<unit>: <folder id>},
   folds: {"<machine>|<folder id>": bool}}`; a unit is a repo's `JSON.stringify([machine, git common
   dir])` or `space:<id>`), `better-sidebar.space-parents` (a repo space's unit, read by `my-menu`; other spaces are `space:<id>`),
-  `hibernate.sleeping` (`{space: {at, count}}`), `hibernate.request` (`{nonce, action, space}`, how
-  the menu and the meter ask), `hibernate.answer` (the resume dialog's reply), `pane-heads`, `issues.pick`,
+  `hibernate.sleeping` (`{space: {at, count}}`), `hibernate.request` (`{nonce, action, space}` or `{nonce, action, spaces, name}`, from project and folder menus), `hibernate.answer` (the resume dialog's reply), `pane-heads`, `issues.pick`,
   `issues.changed`, `projects.settings` (per `JSON.stringify([machine, main checkout])`: name, icon,
   `base`, `location`, `issue_branch`, `issue_prompt`, `pr_prompt`, `agent`, `setup`, `setupWhen`, `setupWait`),
   `projects.location`, `files-open-with.tabs`,

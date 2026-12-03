@@ -25,7 +25,7 @@ const STATUS_POLL_MS = 10000;
 const DEFAULT_SETTINGS = {
   refresh: { status: "10s" },
   limits: { files: 1000, diff_lines: 1500, line_length: 4000, commits_per_page: 50 },
-  default: { view: "tree", diff: "inline" },
+  default: { view: "flat", diff: "inline" },
   panel: { toggle: false },
 };
 
@@ -56,7 +56,7 @@ class BetterChanges extends View {
     followFileIcons(this, cx);
 
     this.tab = localStorage.getItem("tab") === "commit" ? "commit" : "changes";
-    this.view = localStorage.getItem("view") === "flat" ? "flat" : "tree";
+    this.view = localStorage.getItem("view") === "tree" ? "tree" : "flat";
     this.diffLayout =
       shared("better-changes.diff-layout") ??
       (localStorage.getItem("diff-layout") === "split" ? "split" : "inline");

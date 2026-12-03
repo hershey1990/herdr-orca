@@ -95,9 +95,9 @@ export const openNameDialog = (group = null, home = null) =>
 // `projects`: [{ key, name }] known to the spaces list now.
 export const openProjectPicker = (group, projects) =>
   popup("projects", { group, projects }, Math.min(420, 70 + projects.length * SIZE.menu));
-// `machine` and `shown`: the machine section it was opened in and the folders shown there.
-export const openGroupMenu = (group, projects, machine = null, shown = []) =>
-  popup("menu", { group, projects, machine, shown }, 255);
+// `machine` and `shown` scope this folder instance; `spaceIds` are its spaces on that machine.
+export const openGroupMenu = (group, projects, machine = null, shown = [], spaceIds = []) =>
+  popup("menu", { group, projects, machine, shown, spaceIds }, 320);
 // "Move to folder" for one unit; my-menu opens it from a space's menu too.
 export const openMoveMenu = (key, name, machine = null) =>
   popup("move", { key, name, machine }, Math.min(460, 112 + (readGroups().groups.length + 1) * SIZE.menu));
@@ -225,7 +225,7 @@ export class Groups {
 
   menuView() {
     const t = theme();
-    const { group, projects, machine, shown } = props();
+    const { group, projects, machine, shown, spaceIds = [] } = props();
     const s = readGroups();
     const current = s.groups.find((g) => g.id === group)?.color ?? null;
     const setColor = (color) => writeGroups((st) => {
@@ -241,6 +241,15 @@ export class Groups {
       .tooltip(color ? "Background" : "No background")
       .on_click((_e, cx) => { setColor(color); cx.notify(); });
     const on = new Set(Object.keys(s.projects).filter((k) => s.projects[k] === group).map(machineOfKey)).size;
+    const asleep = shared("hibernate.sleeping") ?? {};
+    const sleepingIds = spaceIds.filter((id) => asleep[id]);
+    const wake = sleepingIds.length > 0;
+    const request = () => setShared("hibernate.request", {
+      nonce: Date.now(),
+      action: wake ? "wake-group" : "sleep-group",
+      spaces: wake ? sleepingIds : spaceIds,
+      name: s.groups.find((g) => g.id === group)?.name ?? "folder",
+    });
     return v_flex().w_full().p(5).gap(1).bg(t.popover)
       .child(h_flex().h(SIZE.menu + 6).flex_none().px(8).gap(7).items_center()
         .children([null, ...GROUP_COLORS].map(swatch)))
@@ -248,6 +257,11 @@ export class Groups {
       .child(this.item("group-rename", "settings", "Rename…", () => openNameDialog(group)))
       .child(this.item("group-add", "plus", "Add projects…", () => openProjectPicker(group, projects)))
       .child(this.item("group-fold-others", "chevron-right", "Fold the others", () => foldOthers(group, machine, shown ?? [])))
+      .when(spaceIds.length > 0, (el) => el.child(this.item("group-hibernate", wake ? "sun" : "moon",
+        wake ? `Wake ${sleepingIds.length} sleeping space${sleepingIds.length === 1 ? "" : "s"}` : `Hibernate ${spaceIds.length} space${spaceIds.length === 1 ? "" : "s"}`,
+        request, { note: wake ? `of ${spaceIds.length}` : null })))
+      .when(spaceIds.length > 0, (el) => el.child(div().px(8).pt(2).pb(3).text_size(TEXT.caption).text_color(t.dim)
+        .child(`${spaceIds.length} space${spaceIds.length === 1 ? "" : "s"} in this folder on ${machine ?? "this computer"}.`)))
       .child(div().h(1).mx(4).my(2).bg(t.border))
       .child(this.item("group-delete", "folder", "Delete folder", () => deleteGroup(group), { danger: true }))
       .when(on > 1, (el) => el.child(div().px(8).pt(4).pb(3).text_size(TEXT.caption).text_color(t.dim)

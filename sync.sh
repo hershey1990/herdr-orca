@@ -14,6 +14,6 @@ for mod in mods/*/; do
     jq 'del(.settings)' "mods/$name/mod.json" > "mods/$name/mod.json.tmp" && mv "mods/$name/mod.json.tmp" "mods/$name/mod.json"
   fi
 done
-# The layout lives at layouts/orca.json in this fork.
-jq 'del(.cloned_from)' "$HOME_DIR/layouts/orca.json" > layouts/orca.json
-echo "Synced $(ls mods | wc -l | tr -d ' ') mods and layouts/orca.json"
+# The modern Herdr 0.1.20 shell lives at layouts/orca-modern.json in this install.
+jq 'del(.cloned_from)' "$HOME_DIR/layouts/orca-modern.json" > layouts/orca-modern.json
+echo "Synced $(ls mods | wc -l | tr -d ' ') mods and layouts/orca-modern.json"

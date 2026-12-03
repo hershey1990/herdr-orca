@@ -9,7 +9,7 @@
 // folder name), and a failure shows git's error instead of guessing.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { exec, props, closeOverlay, theme, run, spaces, panes, window } from "herdr";
+import { exec, props, closeOverlay, theme, notify, spaces, panes, window } from "herdr";
 
 // A single-quoted PowerShell string.
 const ps = (s) => `'${s.replaceAll("'", "''")}'`;
@@ -153,7 +153,7 @@ export default class BranchPicker extends View {
         return;
       }
       closeOverlay(props()?.overlay);
-      run("notify", { title: `Switched to ${name}`, body: folder, level: "info", timeout: 4000 });
+      notify({ title: `Switched to ${name}`, body: folder, level: "info", timeout: 4000 });
     });
   }
 

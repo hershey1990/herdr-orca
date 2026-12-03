@@ -24,5 +24,25 @@
     "ctrl-]": "better-sidebar.next-agent",
     "ctrl-[": "better-sidebar.prev-agent",
     "ctrl-shift-i": "better-changes.ai"
+  },
+  "layout:orca-modern": {
+    "cmd-shift-a": "layout.toggle:agents",
+    "cmd-shift-b": "layout.toggle:panel",
+    "cmd-alt-]": "better-sidebar.next-space",
+    "cmd-alt-[": "better-sidebar.prev-space",
+    "cmd-]": "better-sidebar.next-agent",
+    "cmd-[": "better-sidebar.prev-agent",
+    "cmd-shift-i": "better-changes.ai",
+    "cmd-w": "orca-tabs.close-tab",
+    "cmd-shift-w": "orca-tabs.close-pane",
+    "ctrl-shift-a": "layout.toggle:agents",
+    "ctrl-shift-s": "layout.toggle:panel",
+    "ctrl-alt-]": "better-sidebar.next-space",
+    "ctrl-alt-[": "better-sidebar.prev-space",
+    "ctrl-]": "better-sidebar.next-agent",
+    "ctrl-[": "better-sidebar.prev-agent",
+    "ctrl-shift-i": "better-changes.ai",
+    "ctrl-shift-w": "orca-tabs.close-tab",
+    "ctrl-shift-x": "orca-tabs.close-pane"
   }
 }

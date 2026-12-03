@@ -28,13 +28,13 @@
       "properties": {
         "wake": {
           "title": "Wake sleeping spaces",
-          "description": "Manual: only from the space menu or the resource meter. On open: when you go to the space. On start: when Herdr opens.",
+          "description": "On open wakes a project when selected; manual wakes only from its menu; on start wakes when Herdr opens.",
           "enum": [
             "manual",
             "open",
             "start"
           ],
-          "default": "manual",
+          "default": "open",
           "x-labels": {
             "manual": "Manual",
             "open": "On open",

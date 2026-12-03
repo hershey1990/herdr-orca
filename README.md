@@ -1,9 +1,9 @@
 # Orca for Herdr (personal fork)
 
-A Herdr Desktop layout after the Orca app: projects with nested worktrees and their issue/PR
-badges, each one's agents and sub-agents right under it, spaces you can put to sleep (and agents
-resumed after a restart), a resource meter, a hover card per worktree, in-app GitHub issues and pull requests, a Create worktree dialog
-(from a branch, an issue, a PR or a new name), Files and Git changes panels, run actions, usage
+The `orca-modern` layout brings this fork's custom Orca workspace into Herdr Desktop 0.1.20's
+sheet interface: nested worktrees and issue/PR badges, agents under each project, project sleep
+and resume, a resource meter, in-app GitHub issues and pull requests, a Create worktree dialog
+(from a branch, issue, PR or new name), custom Files and Git Changes panels, run actions, usage
 limits and live ports.
 
 **Personal fork of [VladTemp27/herdr-orca](https://github.com/VladTemp27/herdr-orca).** Differences
@@ -38,25 +38,22 @@ from upstream (`personal` branch):
 - **New space from folder** — in the + menu and beside the Spaces header's
   `+`: pick a folder in the system dialog and the space's terminal starts
   right there.
-- **Files panel, faster and steadier** — one PowerShell process lists root
-  plus every expanded folder (was one per folder); the tree anchors on the
-  space's repository so a focused pane outside the project cannot re-root
-  it; git-ignored entries are actually dimmed (a `/` vs `\` mismatch had
-  silenced that on Windows); junctions/symlinked folders expand; a refresh
-  button and per-folder watches cover missed updates; and switching spaces
-  paints the tree instantly from a per-space cache (stale-while-revalidate,
-  LRU of 8).
+- **Files panel, faster and steadier** — root plus opened folders refresh in one PowerShell batch. On Git repos, a bounded background index warms non-ignored directories in batches of 12; ignored and linked directories stay lazy. Expanding uses cached rows immediately and refreshes the folder in the background. The tree anchors on the space's repository, dims Git-ignored entries, supports junctions/symlinks on demand, and keeps per-folder watches plus an LRU cache for up to 8 spaces.
 - **File viewer edit mode** — ✎ Edit turns the read-only viewer into a basic
   editor (● modified, Save or ctrl+s, atomic write that refuses to clobber a
   file changed on disk), with **Open in editor…** beside it for the real IDE.
+- **Project hibernation** — right-click a project to stop its agents and close
+  all terminals; a mod-only Hibernate tab keeps the space in the sidebar without
+  leaving a shell running. Folder actions apply to spaces on that machine. On
+  return, supported saved agent sessions resume; other terminals return as shells.
 - **Resume agents after a reboot** — Hibernate learned copilot, omp/pi and
   opencode: sessions are resolved per tool and cached per process, so an
   automatic resume continues the conversation instead of relaunching a bare
-  command. `after_restart: "auto"` in Hibernate's settings.
+  command. `after_restart: "auto"` is set in Hibernate's settings.
 - **Sidebar nav removed** — no Automations / Issues / Mod settings column; mods `automations`,
   `sidebar-nav` deleted, `better-config` not vendored. The footer's Settings button opens
   Herdr's own settings.
-- `sync.sh` reads `layouts/orca.json` (upstream hardcodes the author's `orca-2`).
+- `sync.sh` reads `layouts/orca-modern.json` from the installed Herdr home.
 
 ![Orca](preview.png)
 
@@ -77,27 +74,27 @@ AI commit button added on top.
 
 By hand:
 
-1. Copy `layouts/orca.json` into `~/.config/herdr-app/layouts/` and each folder in `mods/` into
-   `~/.config/herdr-app/mods/`. Rename anything whose name you already use.
-2. Merge `keys.json` into `~/.config/herdr-app/keys.json` (its `layout:orca` section applies only
-   while this layout shows).
+1. Copy `layouts/orca-modern.json` into `~/.config/herdr-app/layouts/` and each folder in `mods/`
+   into `~/.config/herdr-app/mods/`. Rename anything whose name you already use.
+2. Merge `keys.json` into `~/.config/herdr-app/keys.json` (its `layout:orca-modern` section applies
+   only while this layout shows).
 3. Run `herdr-app check ~/.config/herdr-app/mods/<name>` for each mod, then
-   `herdr-app do layout.switch '{"name":"orca"}'`. `ctrl-shift-l` switches back.
+   `herdr-app do layout.switch '{"name":"orca-modern"}'`. `ctrl-shift-l` switches back.
 
 Needs `git` and a logged-in `gh`. Usage limits read the `claude` and `codex` CLIs; desktop
 notifications use `terminal-notifier` when installed (macOS).
 
 **Platform notes.** Upstream was built on macOS; this fork is developed and used daily on
-**Windows 11 ARM64 with Herdr 0.1.17**, where every feature above was tested (0.1.16 before it; the layout and all vendored mods re-checked clean on each). The key bindings
-come in both spellings (`cmd-*` for macOS, `ctrl-*` for Windows/Linux). A few mod behaviors
-were fixed for Windows along the way (forward/backslash path normalization for git-ignored
-dimming, junction/symlinked directories expand, a child-process folder picker where the
-native `pickFolder` dialog hangs on some setups). macOS should keep working; `terminal-notifier`
-and the resource meter's `sysctl` call remain macOS-flavored and degrade gracefully elsewhere.
+**Windows 11 ARM64 with Herdr 0.1.20**, where the `orca-modern` shell and vendored mods are
+verified. The key bindings come in both spellings (`cmd-*` for macOS, `ctrl-*` for Windows/Linux).
+Windows-specific fixes include normalized Git paths for ignored entries, junction/symlink expansion,
+and a child-process folder picker for setups where native `pickFolder` hangs. macOS should keep
+working; `terminal-notifier` and the resource meter's `sysctl` call remain macOS-flavored and
+degrade gracefully elsewhere.
 
 ## Updating this repo
 
-`./sync.sh` copies the layout and these mods from your Herdr home into the repo.
+`./sync.sh` copies the modern layout and these mods from your Herdr home into the repo.
 `previews/render.sh` redraws `preview.png` from `previews/preview.html` with headless Chrome:
 the preview is an HTML mockup with demo data, so no screenshot of your own work is published.
 

@@ -1,7 +1,7 @@
 // Herdr's shipped Files panel (Herdr 0.1.11, Apache-2.0), plus a right-click menu
 // that opens the clicked file or folder in your own apps. See menu.js and items.js.
 import { div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, openOverlay } from "herdr";
 import { openFile } from "./tabs.js";
 import { syntaxColors, languageFor } from "./syntax.js";
@@ -12,6 +12,7 @@ const norm = p => `${p}`.replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase(
 const inside = (p, base) => { const a = norm(p), b = norm(base); return a === b || a.startsWith(`${b}/`); };
 
 const PER_FOLDER = 500, TOTAL = 5000;
+const INDEX_BATCH = 12;
 
 // Material icons: icons.js is a copy of file-icons' table; the SVGs stay in that mod.
 const ICON_DIR = "mods/file-icons/icons";
@@ -53,8 +54,8 @@ const LIST_SCRIPT_WINDOWS = [
 ].join("; ");
 
 const LIST_SCRIPT_SH = [
-  'n=0',
   'for d in "$@"; do',
+  '  n=0',
   '  p=${1%/}/$d; [ "$d" = "" ] && p=$1',
   '  printf "F\\0%s\\0" "$d"',
   '  ok=0',
@@ -118,6 +119,16 @@ export default class Panel {
   init(_props, cx) {
     this.saved = new Map(); this.cache = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {}; this.ignored = new Set();
+    this.entryCount = 0;
+    this.indexToken = 0;
+    this.indexing = false;
+    this.indexed = false;
+    this.indexingContext = null;
+    this.indexState = null;
+    this.rowCache = null;
+    this.scratch = false;
+    this.scratchCode = null;
+    this.scratchError = null;
     this.refresh(cx);
     cx.timer.every(10000, cx => this.refresh(cx));
   }
@@ -182,18 +193,23 @@ export default class Panel {
     return this.context === context && this.key() === context.key;
   }
 
-  // Load one folder's entries into the panel state, pruning to the totals.
-  store(folder, context, entries) {
-    if (!this.current(context) || (folder && !this.folders.has(folder))) return;
-    const used = [...this.entries.entries()].filter(([p]) => p !== folder).reduce((n, [, e]) => n + e.length, 0);
+  // Keep a bounded, per-space directory cache; collapse never evicts it.
+  store(folder, context, entries, cache = false) {
+    if (!this.current(context) || (folder && !cache && !this.folders.has(folder))) return;
+    const previous = this.entries.get(folder)?.length ?? 0;
+    const used = Math.max(0, this.entryCount - previous);
     if (entries.length > PER_FOLDER || used + entries.length > TOTAL) this.limited = true;
-    this.entries.set(folder, entries.slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used))).sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name)));
+    const kept = entries.slice().sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+    kept.length = Math.min(kept.length, Math.max(0, Math.min(PER_FOLDER, TOTAL - used)));
+    this.entries.set(folder, kept);
+    this.entryCount = used + kept.length;
+    this.rowCache = null;
   }
 
   async loadFolder(path, context) {
     const { on, cwd: root } = context;
     const entries = await listFolders(root, [path], on).then(m => m.get(path));
-    this.store(path, context, entries ?? []);
+    this.store(path, context, entries ?? [], true);
   }
 
   // Stale-while-revalidate: switching spaces paints the cached listing
@@ -207,13 +223,21 @@ export default class Panel {
   refresh(cx) {
     const { cwd, on } = this.location(), next = this.key();
     if (next !== this.context?.key) {
-      if (this.context) this.cachePut(this.context.key, { entries: this.entries, folders: this.folders, marks: this.marks, ignored: this.ignored, file: this.file });
+      if (this.context) this.cachePut(this.context.key, {
+        entries: this.entries, entryCount: this.entryCount, indexed: this.indexed,
+        folders: this.folders, marks: this.marks, ignored: this.ignored, file: this.file,
+      });
       const saved = this.saved.get(next), cached = this.cache.get(next);
       const space = spaces().find(s => s.active);
       this.context = { key: next, cwd, on, space: space?.id }; this.root = cwd; this.on = on;
       this.entries = cached?.entries ?? new Map(); this.folders = new Set(saved?.folders ?? cached?.folders);
+      this.entryCount = cached?.entryCount ?? [...this.entries.values()].reduce((n, entries) => n + entries.length, 0);
+      this.indexToken = (this.indexToken ?? 0) + 1;
+      this.indexing = false; this.indexingContext = null; this.indexState = null;
+      this.indexed = Boolean(cached?.indexed);
       this.marks = cached?.marks ?? {}; this.ignored = cached?.ignored ?? new Set();
       this.pending = new Set(); this.show(null); this.watches = new Map(); this.error = null; this.limited = cached?.limited ?? false;
+      this.rowCache = null;
       this.loading = false;
       if (saved?.file ?? cached?.file) this.show(saved?.file ?? cached.file, cx);
       // A cached paint is followed by a silent re-list: fresh without a
@@ -224,22 +248,26 @@ export default class Panel {
     const context = this.context;
     this.loading = this.background ? false : true;
     this.background = false;
-    this.limited = false;
+    if (!this.indexed) this.limited = false;
     cx.spawn(async cx => {
       try {
+        const hadRoot = this.entries.has("");
         const listing = await listFolders(cwd, ["", ...this.folders], on);
         if (!this.current(context)) return;
-        this.limited = false;
+        if (!this.indexed) this.limited = false;
         for (const [folder, entries] of listing) {
           if (folder !== "" && !this.folders.has(folder)) continue;
-          this.store(folder, context, entries ?? []);
+          this.store(folder, context, entries ?? [], true);
           if (entries === null && folder === "") throw new Error("Cannot list this folder");
         }
+        if (!hadRoot && this.entries.has("")) cx.notify();
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }).catch(() => null);
         const marks = {}, ignored = new Set();
+        let canIndex = false;
         if (top?.code === 0) {
           // Writes nothing under .git (index lock, fsmonitor cookie): the folder watch would refresh again.
           const status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal", "--ignored"], { cwd, on }).catch(() => null);
+          canIndex = status?.code === 0;
           let count = 0;
           if (status?.code === 0) for (const entry of status.stdout.split("\0").filter(Boolean)) {
             const xy = entry.slice(0, 2), file = `${top.stdout.trim()}/${entry.slice(3)}`;
@@ -251,21 +279,124 @@ export default class Panel {
         }
         if (!this.current(context)) return;
         this.marks = marks; this.ignored = ignored; this.error = null; this.watch(cwd, cx);
+        this.rowCache = null;
+        if (canIndex) this.startIndexing(cx, context);
       } catch (e) { if (this.current(context)) this.error = String(e); }
       finally { if (this.context === context) this.loading = false; cx.notify(); }
     });
   }
 
+  // Warm the active space's visible metadata in bounded batches. Ignored and
+  // linked folders stay lazy; expansion can promote a queued folder.
+  startIndexing(cx, context) {
+    if (!this.current(context) || this.indexed || this.indexingContext === context || !this.entries.has("")) return;
+    const queue = [], queued = new Set();
+    const enqueue = (parent, entries) => {
+      for (const entry of entries ?? []) {
+        if (!entry.dir || entry.link) continue;
+        const path = parent ? `${parent}/${entry.name}` : entry.name;
+        if (queued.has(path) || this.isIgnored(path)) continue;
+        queued.add(path);
+        queue.push(path);
+      }
+    };
+    enqueue("", this.entries.get(""));
+    const token = ++this.indexToken;
+    this.indexingContext = context;
+    this.indexing = true;
+    const state = { context, queue, queued };
+    this.indexState = state;
+    cx.spawn(async (cx) => {
+      const active = new Set();
+      let complete = false;
+      try {
+        while (queue.length && this.current(context) && token === this.indexToken) {
+          if (this.entryCount >= TOTAL) {
+            this.limited = this.limited || queue.length > 0;
+            break;
+          }
+          const batch = [];
+          while (queue.length && batch.length < INDEX_BATCH) {
+            const path = queue.shift();
+            queued.delete(path);
+            if (this.isIgnored(path)) continue;
+            const cached = this.entries.get(path);
+            if (cached) {
+              enqueue(path, cached);
+              continue;
+            }
+            if (this.pending.has(path)) {
+              while (this.pending.has(path) && this.current(context) && token === this.indexToken)
+                await new Promise((done) => cx.timer.after(50, done));
+              if (!this.current(context) || token !== this.indexToken) break;
+              const loaded = this.entries.get(path);
+              if (loaded) {
+                enqueue(path, loaded);
+                continue;
+              }
+            }
+            batch.push(path);
+            active.add(path);
+            this.pending.add(path);
+          }
+          if (!batch.length) continue;
+          let listing;
+          try {
+            listing = await listFolders(context.cwd, batch, context.on);
+          } catch {
+            for (const path of batch) {
+              active.delete(path);
+              if (this.context === context) this.pending.delete(path);
+            }
+            continue;
+          }
+          let visibleChanged = false;
+          for (const path of batch) {
+            active.delete(path);
+            if (this.context === context) this.pending.delete(path);
+            if (!this.current(context)) break;
+            const entries = listing.get(path);
+            if (!entries) continue;
+            this.store(path, context, entries, true);
+            if (this.folders.has(path)) visibleChanged = true;
+            enqueue(path, this.entries.get(path));
+          }
+          if (visibleChanged) {
+            this.rowCache = null;
+            cx.notify();
+          }
+          if (this.entryCount >= TOTAL && queue.length) {
+            this.limited = true;
+            break;
+          }
+          if (queue.length && this.current(context)) await new Promise((done) => cx.timer.after(25, done));
+        }
+        complete = this.current(context) && token === this.indexToken && (queue.length === 0 || this.entryCount >= TOTAL);
+      } finally {
+        if (this.context === context && this.indexingContext === context && token === this.indexToken) {
+          for (const path of active) this.pending.delete(path);
+          this.indexed = complete;
+          this.indexing = false;
+          this.indexingContext = null;
+          this.indexState = null;
+          this.rowCache = null;
+          cx.notify();
+        }
+      }
+    });
+  }
+
   toggle(path, cx) {
     if (this.folders.has(path)) {
-      for (const folder of [...this.folders]) if (folder === path || folder.startsWith(path + "/")) {
-        this.folders.delete(folder);
-        this.entries.delete(folder);
-      }
+      this.folders.delete(path);
     } else {
       this.folders.add(path);
-      if (!this.entries.has(path) && !this.pending.has(path)) {
-        const context = this.context;
+      const context = this.context;
+      const state = this.indexState;
+      if (state?.context === context && state.queued.has(path)) {
+        const index = state.queue.indexOf(path);
+        if (index > 0) state.queue.unshift(state.queue.splice(index, 1)[0]);
+      } else if (!this.pending.has(path)) {
         this.pending.add(path);
         cx.spawn(async cx => {
           try { await this.loadFolder(path, context); }
@@ -274,6 +405,7 @@ export default class Panel {
         });
       }
     }
+    this.rowCache = null;
     cx.notify();
   }
 
@@ -296,6 +428,46 @@ export default class Panel {
       } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { cx.notify(); }
     });
+  }
+
+  openScratch(cx) {
+    this.show(null);
+    this.scratch = true;
+    if (this.scratchCode) {
+      this.scratchCode.focus();
+      cx.notify();
+      return;
+    }
+    const token = (this.scratchToken ?? 0) + 1;
+    this.scratchError = null;
+    this.scratchToken = token;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const syntax = await syntaxColors();
+        if (token !== this.scratchToken || !this.scratch) return;
+        this.scratchCode = EditorState.new({
+          language: "markdown",
+          readonly: false,
+          value: "",
+          font_family: settings().font_family,
+          font_size: 12,
+          syntax,
+          soft_wrap: true,
+        });
+        this.scratchCode.focus();
+      } catch (error) {
+        if (token === this.scratchToken) this.scratchError = `Cannot open prompt scratch: ${error.message}`;
+      } finally {
+        cx.notify();
+      }
+    });
+  }
+
+  closeScratch(cx) {
+    this.scratch = false;
+    this.scratchCode?.blur();
+    cx.notify();
   }
 
   // A file opens in its own tab of this space (viewer.js), reused if already open.
@@ -323,42 +495,93 @@ export default class Panel {
     return false;
   }
 
-  rows(prefix, depth, out, t, dark) {
+  rows(prefix, depth, out) {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
-      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[`${this.root}/${path}`];
-      out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
-        .when(this.isIgnored(path), el => el.opacity(0.5))
-        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.openTab(path, cx))
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu(`${this.root}/${path}`, entry.dir, cx); })
-        .child(entry.dir ? svg(`mods/files-open-with/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
-        .child(image(icon(path, entry.dir, open, dark)).size(16).flex_none())
-        .child(div().flex_1().min_w(0).truncate().child(entry.name))
-        .when(Boolean(entry.link), el => el.child(svg("mods/files-open-with/link.svg").size(12).flex_none().text_color(t.dim)))
-        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
-      if (entry.dir && open) this.rows(path, depth + 1, out, t, dark);
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const open = this.folders.has(path);
+      out.push({ entry, path, depth, open, mark: this.marks[`${this.root}/${path}`], ignored: this.isIgnored(path) });
+      if (entry.dir && open) this.rows(path, depth + 1, out);
     }
     return out;
+  }
+
+  visibleRows() {
+    if (!this.rowCache) {
+      const rows = this.rows("", 0, []);
+      this.rowCache = { rows, byPath: new Map(rows.map((row) => [row.path, row])) };
+    }
+    return this.rowCache;
+  }
+
+  renderRow(row, t, dark) {
+    const { entry, path, depth, open, mark, ignored } = row;
+    return h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
+      .when(ignored, el => el.opacity(0.5))
+      .child(entry.dir ? svg(`mods/files-open-with/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
+      .child(image(icon(path, entry.dir, open, dark)).size(16).flex_none())
+      .child(div().flex_1().min_w(0).truncate().child(entry.name))
+      .when(Boolean(entry.link), el => el.child(svg("mods/files-open-with/link.svg").size(12).flex_none().text_color(t.dim)))
+      .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark)));
   }
 
   render(cx) {
     if (this.key() !== this.context?.key) this.refresh(cx);
     const t = theme(), dark = Boolean(settings().dark);
+    const { rows, byPath } = !this.file && !this.scratch
+      ? this.visibleRows()
+      : { rows: [], byPath: new Map() };
+    const tree = v_flex().id("files-tree").relative().flex_1().min_h(0).p(6);
+    if (rows.length) {
+      const listId = "files-tree-list";
+      const list = v_virtual_list(
+        listId,
+        rows.length,
+        28,
+        (i) => rows[i].path,
+        (range) => rows.slice(range.start, range.end).map((row) => this.renderRow(row, t, dark)),
+      )
+        .on_item_click((path, cx) => {
+          const row = byPath.get(path);
+          if (!row) return;
+          if (row.entry.dir) this.toggle(path, cx);
+          else this.openTab(path, cx);
+        })
+        .on_item_secondary_click((path, _event, cx) => {
+          const row = byPath.get(path);
+          if (!row) return;
+          cx.stop_propagation();
+          this.menu(`${this.root}/${path}`, row.entry.dir, cx);
+        });
+      tree.child(list.size_full()).child(Scrollbar.vertical(listId).viewport_from_layout().absolute().inset_0());
+    } else {
+      tree.child(div().p(8).text_size(12).text_color(t.dim)
+        .child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder")));
+    }
+    if (this.limited)
+      tree.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total"));
     return v_flex().id("files").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
+        .when(Boolean(this.file) || this.scratch, el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => {
+          if (this.scratch) this.closeScratch(cx);
+          else { this.show(null); cx.notify(); }
+        }).child("←")))
         .child(div().font_semibold().child("Files"))
+        .when(this.indexing, el => el.child(div().flex_none().text_size(10).text_color(t.dim).child("Indexing…")))
         .child(div().id("files-current").flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim)
           .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); if (this.root) this.menu(this.file ? `${this.root}/${this.file}` : this.root, !this.file, cx); })
-          .child(this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
-        .when(!this.file, el => el.child(div().id("files-refresh").w(20).cursor_pointer().text_color(t.muted)
+          .child(this.scratch ? "Prompt scratch · unsaved" : this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
+        .when(!this.file && !this.scratch, el => el.child(div().id("files-new").w(24).h(24).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted).hover(s => s.bg(t.hover))
+          .tooltip("New unsaved prompt scratch")
+          .on_click((_e, cx) => this.openScratch(cx))
+          .child(svg("mods/files-open-with/menu-square-pen.svg").size(15))))
+        .when(!this.file && !this.scratch, el => el.child(div().id("files-refresh").w(20).cursor_pointer().text_color(t.muted)
           .tooltip("Refresh the tree")
           .on_click((_e, cx) => { this.watches = new Map(); this.refresh(cx); cx.notify(); })
           .child(svg("mods/better-changes/icons/refresh.svg").size(14)))))
-      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t, dark))
-        .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
-        .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
-      .when(Boolean(this.file), el => el.child(this.code ? Editor.new(this.code).flex_1().min_h(0) : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
+      .when(!this.file && !this.scratch, el => el.child(tree))
+      .when(Boolean(this.file), el => el.child(this.code ? Editor.new(this.code).flex_1().min_h(0) : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")))
+      .when(this.scratch, el => el.child(this.scratchCode ? Editor.new(this.scratchCode).flex_1().min_h(0) : div().p(12).text_color(t.dim).child(this.scratchError || "Preparing prompt scratch…")));
   }
 }

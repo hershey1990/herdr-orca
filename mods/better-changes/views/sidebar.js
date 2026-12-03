@@ -54,6 +54,7 @@ export const sidebarMethods = {
 
   setView(view, cx) {
     this.view = view;
+    this.changesSpecCache = null;
     localStorage.setItem("view", view);
     cx.notify();
   },
@@ -61,6 +62,7 @@ export const sidebarMethods = {
   toggleGroup(scope, cx) {
     if (!this.collapsed.delete(scope)) this.collapsed.add(scope);
     localStorage.setItem("collapsed", JSON.stringify([...this.collapsed]));
+    this.changesSpecCache = null;
     cx.notify();
   },
 
@@ -198,6 +200,17 @@ export const sidebarMethods = {
   // frame small without losing any interaction — everything stays the
   // ordinary clickable rows, no virtual-list handler restrictions.
   changesSpec() {
+    const closedKey = [...this.closed].join("\n");
+    const collapsedKey = [...this.collapsed].join("\n");
+    const cached = this.changesSpecCache;
+    if (
+      cached?.files === this.files &&
+      cached.committed === this.committed &&
+      cached.view === this.view &&
+      cached.closedKey === closedKey &&
+      cached.collapsedKey === collapsedKey &&
+      cached.shownRows === this.shownRows
+    ) return cached.spec;
     const spec = [];
     const conflicts = this.files.filter((f) => f.conflict);
     const unstaged = this.files.filter((f) => f.unstaged && !f.conflict);
@@ -234,6 +247,10 @@ export const sidebarMethods = {
     group("staged", "Staged", staged);
     group("unstaged", "Unstaged", unstaged);
     if (committed) group("committed", "Committed", committed.files, `not on ${committed.name}`, committed.total);
+    this.changesSpecCache = {
+      files: this.files, committed: this.committed, view: this.view,
+      closedKey, collapsedKey, shownRows: this.shownRows, spec,
+    };
     return spec;
   },
 
@@ -594,6 +611,7 @@ export const sidebarMethods = {
       onClick: (cx) => {
         if (closed) this.closed.delete(key);
         else this.closed.add(key);
+        this.changesSpecCache = null;
         cx.notify();
       },
     })
@@ -610,8 +628,10 @@ export const sidebarMethods = {
   // answer after the index action lands. Conflicts never join on their own.
   renderCommitCheck(file, scope) {
     const t = theme();
-    const checked =
-      scope === "staged" ? true : scope === "unstaged" ? false : Boolean(file.staged);
+    const pending = this.indexPending?.has(file.path) ? this.indexPending.get(file.path) : null;
+    const checked = pending !== null
+      ? pending
+      : scope === "staged" ? true : scope === "unstaged" ? false : Boolean(file.staged);
     const actionable =
       !file.conflict && (scope === "mixed" ? Boolean(file.staged) !== Boolean(file.unstaged) : true);
     const toggle = (cx) => {
@@ -672,7 +692,7 @@ export const sidebarMethods = {
           .min_w(0)
           .gap(6)
           .items_center()
-          .child(div().max_w(190).flex_none().truncate().child(name))
+          .child(div().max_w(190).flex_none().truncate().tooltip(`${name} · ${parts.join("/")}`).child(name))
           .child(
             div()
               .flex_1()

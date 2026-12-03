@@ -718,7 +718,9 @@ export class Spaces {
   }
 
   groupMenu(group, m, shown) {
-    openGroupMenu(group.id, this.knownProjects(), m, shown.map((g) => g.id));
+    const s = readGroups();
+    const spaceIds = spaces().filter((w) => (w.machine ?? null) === (m ?? null) && s.projects[this.unitKey?.[w.id]] === group.id).map((w) => w.id);
+    openGroupMenu(group.id, this.knownProjects(), m, shown.map((g) => g.id), spaceIds);
   }
 
   emptyGroupRow(group, m, t) {

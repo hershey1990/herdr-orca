@@ -51,6 +51,10 @@ const tidy = (s) => {
   const tail = i > 0 ? s.slice(i + 1).trim() : "";
   return tail.length >= 12 ? tail : s;
 };
+const pathLike = (s) =>
+  s.startsWith("/") || s.startsWith("\\") || s.startsWith("~") ||
+  (/^[A-Za-z]:/.test(s) && (s[2] === "/" || s[2] === "\\"));
+
 
 export function lead(tab, all = panes()) {
   const mine = all.filter((p) => p.tab === tab.id && p.terminal);
@@ -62,19 +66,28 @@ export function lead(tab, all = panes()) {
 // position, or the name the New tab menu gives the program) follows the title.
 export function liveTitle(tab, l) {
   const prog = l?.program?.name;
-  const live = clean(l?.title);
+  const raw = l?.title ?? "";
+  const live = clean(raw);
   const telling =
     live &&
     live !== prog &&
-    !/^[~/]|^[A-Za-z]:\\/.test(live) &&
+    !pathLike(raw) &&
+    !pathLike(live) &&
     !live.includes("@") &&
     live.toLowerCase() !== l?.program?.key;
   return telling && (!tab.named || tab.name === prog) ? tidy(live) : null;
 }
 
+
 export function title(tab, l) {
   return liveTitle(tab, l) ?? tab.name;
 }
+function agentContext(a, tabs, all) {
+  const pane = all.find((candidate) => candidate.pane === a.pane && candidate.terminal);
+  const tab = tabs.get(pane?.tab) ?? tabs.get(a.tab);
+  return tab ? { tab, pane: pane ?? lead(tab, all) } : null;
+}
+
 export const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
 // blocked. It's never done: it reports to its parent, and the parent's done is the news.
@@ -141,21 +154,25 @@ export function icon(p, size, color) {
     : image(p.icon).w(size).h(size).flex_none();
 }
 
-// What a row calls an agent: its tab's title, or failing that its own.
+// Prefer the agent's pane association; its tab id can lag the live space list.
 export function agentLabel() {
-  const tabs = spaces().flatMap((s) => s.tabs);
+  const tabs = new Map(spaces().flatMap((s) => s.tabs).map((tab) => [tab.id, tab]));
+  const all = panes();
   return (a) => {
-    const tab = tabs.find((candidate) => candidate.id === a.tab);
-    return tab ? title(tab, lead(tab)) : a.title || a.program?.name || "";
+    const current = agentContext(a, tabs, all);
+    if (current) return title(current.tab, current.pane);
+    const own = a?.title ?? "";
+    return pathLike(own) || pathLike(clean(own)) ? a?.program?.name || "" : own || a?.program?.name || "";
   };
 }
 
 // The live title per agent, for rows that would otherwise read the space.
 export function agentTitle() {
-  const tabs = spaces().flatMap((s) => s.tabs);
+  const tabs = new Map(spaces().flatMap((s) => s.tabs).map((tab) => [tab.id, tab]));
+  const all = panes();
   return (a) => {
-    const tab = tabs.find((candidate) => candidate.id === a.tab);
-    return tab ? liveTitle(tab, lead(tab)) : null;
+    const current = agentContext(a, tabs, all);
+    return current ? liveTitle(current.tab, current.pane) : null;
   };
 }
 
